@@ -57,6 +57,28 @@ const OPENCODE_FREE: &[&str] = &[
     "seaglass-alpha-free",
 ];
 
+/// Pollinations: IA grátis e aberta, sem conta e sem chave, feita para apps usarem.
+pub const POLLINATIONS_BASE: &str = "https://text.pollinations.ai/openai";
+
+fn pollinations_base() -> String {
+    std::env::var("KERF_POLLINATIONS_BASE").unwrap_or_else(|_| POLLINATIONS_BASE.to_string())
+}
+
+/// Modelos do Pollinations liberados sem chave (lidos na hora; esta é a reserva).
+const POLLINATIONS_FREE: &[&str] = &["openai-fast"];
+
+/// Um modelo de IA na nuvem: endereço, chave e nome do modelo.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Route {
+    base: String,
+    key: String,
+    model: String,
+    /// Nome mostrado no projeto ("Pollinations · openai-fast")
+    label: String,
+    /// Serviço sem chave com limite por minuto: espera um pouco antes de trocar
+    patient: bool,
+}
+
 /// Último modelo do OpenCode que respondeu (para mostrar no projeto).
 pub static LAST_MODEL: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
@@ -91,6 +113,75 @@ fn should_switch(status: u16, body: &str) -> bool {
         || b.contains("not found")
         || b.contains("unavailable")
         || b.contains("overloaded")
+}
+
+/// Modelos grátis do Pollinations disponíveis sem chave agora.
+async fn pollinations_models(client: &reqwest::Client) -> Vec<String> {
+    let url = pollinations_base();
+    let root = url.trim_end_matches("/openai");
+    let mut out: Vec<String> = Vec::new();
+    if let Ok(r) = client
+        .get(format!("{root}/models"))
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        && let Ok(v) = r.json::<serde_json::Value>().await
+        && let Some(list) = v.as_array().or_else(|| v["data"].as_array())
+    {
+        for m in list {
+            let anon = m["tier"].as_str().is_none_or(|t| t == "anonymous");
+            let text = m["output_modalities"]
+                .as_array()
+                .is_none_or(|o| o.iter().any(|x| x == "text"));
+            if let Some(name) = m["name"].as_str().or_else(|| m["id"].as_str())
+                && anon
+                && text
+            {
+                out.push(name.to_string());
+            }
+        }
+    }
+    if out.is_empty() {
+        out = POLLINATIONS_FREE.iter().map(|s| s.to_string()).collect();
+    }
+    out
+}
+
+/// Todos os modelos grátis na nuvem, na ordem em que são tentados. Sem chave do
+/// OpenCode, o Pollinations vem primeiro (não pede chave); com chave, o OpenCode.
+async fn free_chain(cfg: &Config, client: &reqwest::Client) -> Vec<Route> {
+    let key = cfg.opencode_key.trim();
+    let oc: Vec<Route> = opencode_chain(cfg, client)
+        .await
+        .into_iter()
+        .map(|m| Route {
+            base: opencode_base(),
+            key: if key.is_empty() {
+                "public".into()
+            } else {
+                key.into()
+            },
+            label: format!("OpenCode · {m}"),
+            model: m,
+            patient: false,
+        })
+        .collect();
+    let pol: Vec<Route> = pollinations_models(client)
+        .await
+        .into_iter()
+        .map(|m| Route {
+            base: pollinations_base(),
+            key: String::new(),
+            label: format!("Pollinations · {m}"),
+            model: m,
+            patient: true,
+        })
+        .collect();
+    if key.is_empty() {
+        pol.into_iter().chain(oc).collect()
+    } else {
+        oc.into_iter().chain(pol).collect()
+    }
 }
 
 /// Lista de modelos do OpenCode: a escolhida pela pessoa, ou os gratuitos disponíveis agora.
@@ -139,8 +230,8 @@ pub struct Llm {
     base: String,
     key: String,
     model: String,
-    /// Outros modelos para trocar sozinho quando um bate o limite (OpenCode)
-    chain: Vec<String>,
+    /// Modelos grátis para trocar sozinho quando um bate o limite
+    chain: Vec<Route>,
     /// Modelo da lista que está sendo usado agora
     current: std::sync::Mutex<usize>,
     /// IA local de reserva, ligada só se todos os modelos online acabarem
@@ -181,16 +272,11 @@ impl Llm {
             }
             "opencode" => {
                 let client = crate::models::http_client();
-                let chain = opencode_chain(cfg, &client).await;
-                let key = cfg.opencode_key.trim();
+                let chain = free_chain(cfg, &client).await;
                 Ok(Some(Llm {
-                    base: opencode_base(),
-                    key: if key.is_empty() {
-                        "public".into()
-                    } else {
-                        key.into()
-                    },
-                    model: chain.first().cloned().unwrap_or_default(),
+                    base: String::new(),
+                    key: String::new(),
+                    model: String::new(),
                     chain,
                     current: Default::default(),
                     fallback: Default::default(),
@@ -259,18 +345,26 @@ impl Llm {
     /// IA do computador, quando houver. Cada pedido é completo, então nada se perde na troca.
     pub async fn chat(&self, system: &str, user: &str, want_json: bool) -> Result<String> {
         if self.chain.is_empty() {
-            return self.chat_with(&self.model, system, user, want_json).await;
+            let r = Route {
+                base: self.base.clone(),
+                key: self.key.clone(),
+                model: self.model.clone(),
+                label: self.model.clone(),
+                patient: false,
+            };
+            return self.chat_with(&r, false, system, user, want_json).await;
         }
         let n = self.chain.len();
         let start = *self.current.lock().unwrap();
         let mut last_err = None;
         for k in 0..n {
             let i = (start + k) % n;
-            let model = &self.chain[i];
+            let route = &self.chain[i];
+            let model = &route.label;
             if k > 0 && cooling(model) {
                 continue;
             }
-            match self.chat_with(model, system, user, want_json).await {
+            match self.chat_with(route, true, system, user, want_json).await {
                 Ok(r) if !r.trim().is_empty() => {
                     *self.current.lock().unwrap() = i;
                     *LAST_MODEL.lock().unwrap() = model.clone();
@@ -282,7 +376,7 @@ impl Llm {
                 }
                 Err(e) if e.is::<ContextOverflow>() => return Err(e),
                 Err(e) => {
-                    eprintln!("OpenCode: {model} indisponível, trocando de modelo ({e:#})");
+                    eprintln!("IA grátis: {model} indisponível, trocando de modelo ({e:#})");
                     cool_down(model);
                     last_err = Some(e);
                 }
@@ -294,7 +388,7 @@ impl Llm {
         {
             let mut fb = self.fallback.lock().await;
             if fb.is_none() {
-                eprintln!("OpenCode: limite de todos os modelos; usando a IA do computador");
+                eprintln!("IA grátis: limite de todos os modelos; usando a IA do computador");
                 *fb = Some(Box::new(start_local(cfg, &CancellationToken::new()).await?));
             }
             *LAST_MODEL.lock().unwrap() = format!("{} (no computador)", cfg.llm_local_model);
@@ -303,18 +397,25 @@ impl Llm {
             }
         }
         Err(last_err
-            .unwrap_or_else(|| anyhow::anyhow!("nenhum modelo do OpenCode disponível"))
-            .context("todos os modelos gratuitos do OpenCode atingiram o limite de uso"))
+            .unwrap_or_else(|| anyhow::anyhow!("nenhum modelo grátis disponível"))
+            .context("todos os modelos grátis na nuvem atingiram o limite de uso"))
     }
 
     async fn chat_with(
         &self,
-        model: &str,
+        route: &Route,
+        in_chain: bool,
         system: &str,
         user: &str,
         want_json: bool,
     ) -> Result<String> {
-        let url = format!("{}/chat/completions", self.base);
+        let model = route.model.as_str();
+        // O Pollinations já aponta direto para o chat (".../openai")
+        let url = if route.base.ends_with("/openai") {
+            route.base.clone()
+        } else {
+            format!("{}/chat/completions", route.base)
+        };
         let mut body = json!({
             "model": model,
             "temperature": 0.3,
@@ -332,6 +433,12 @@ impl Llm {
             // bem mais rápida no computador
             body["chat_template_kwargs"] = json!({"enable_thinking": false});
         }
+        // Serviço sem chave: um pedido por vez (os outros esperam na fila)
+        let _turn = if route.patient {
+            Some(PATIENT_QUEUE.lock().await)
+        } else {
+            None
+        };
         let mut tries = 0;
         loop {
             tries += 1;
@@ -340,8 +447,8 @@ impl Llm {
                 .post(&url)
                 .json(&body)
                 .timeout(Duration::from_secs(1200));
-            if !self.key.is_empty() {
-                req = req.bearer_auth(&self.key);
+            if !route.key.is_empty() {
+                req = req.bearer_auth(&route.key);
             }
             let resp = req
                 .send()
@@ -368,8 +475,15 @@ impl Llm {
                 body.as_object_mut().unwrap().remove("response_format");
                 continue;
             }
-            // Na lista do OpenCode, limite de uso troca de modelo na hora (sem esperar)
-            if !self.chain.is_empty() && should_switch(st.as_u16(), &text) {
+            // Serviço sem chave com limite por minuto: espera o tempo pedido e tenta de novo
+            if in_chain && route.patient && is_wait_limit(st.as_u16(), &text) && tries < 5 {
+                let wait = retry_after(&text).unwrap_or(46).clamp(3, 90) + 1;
+                eprintln!("IA grátis: {} pediu {wait}s de espera", route.label);
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+                continue;
+            }
+            // Na lista de modelos grátis, limite de uso troca de modelo na hora
+            if in_chain && should_switch(st.as_u16(), &text) {
                 bail!(
                     "{model} respondeu {st}: {}",
                     text.chars().take(300).collect::<String>()
@@ -386,6 +500,34 @@ impl Llm {
         }
     }
 }
+
+/// Segundos de espera pedidos numa resposta de limite ("retryAfterSeconds": 12, ou
+/// "Retry after 40s" no texto da mensagem).
+fn retry_after(body: &str) -> Option<u64> {
+    if let Ok(v) = serde_json::from_str::<serde_json::Value>(body)
+        && let Some(s) = ["retryAfterSeconds", "retry_after", "retryAfter"]
+            .iter()
+            .find_map(|k| v[k].as_f64().or_else(|| v["error"][k].as_f64()))
+    {
+        return Some(s.ceil() as u64);
+    }
+    let low = body.to_lowercase();
+    let i = low.find("retry after ")? + "retry after ".len();
+    let n: String = low[i..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    n.parse().ok()
+}
+
+/// O serviço sem chave pediu para esperar (limite por minuto), não acabou de vez.
+fn is_wait_limit(status: u16, body: &str) -> bool {
+    let b = body.to_lowercase();
+    status == 429 || (status == 402 && (b.contains("free_limit") || b.contains("retry after")))
+}
+
+/// Fila dos pedidos ao serviço sem chave: um de cada vez, como ele exige.
+static PATIENT_QUEUE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn free_port() -> Result<u16> {
     let l = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -562,7 +704,7 @@ pub fn extract_json(s: &str) -> Option<serde_json::Value> {
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_json, is_context_overflow};
+    use super::{extract_json, is_context_overflow, is_wait_limit, retry_after};
 
     #[test]
     fn le_json_com_raciocinio_e_resposta_cortada() {
@@ -572,6 +714,20 @@ mod tests {
         let v = extract_json(r#"{"clips":[{"start":1,"end":30,"title":"a {b}"},{"start":40,"end":80,"title":"c"},{"start":90,"en"#).unwrap();
         assert_eq!(v.as_array().unwrap().len(), 2);
         assert!(extract_json("<think>pensando sem fim {").is_none());
+    }
+
+    #[test]
+    fn le_o_tempo_de_espera_do_limite() {
+        assert_eq!(
+            retry_after(r#"{"error":"x","retryAfterSeconds":11.2}"#),
+            Some(12)
+        );
+        assert_eq!(retry_after(r#"{"error":{"retry_after":5}}"#), Some(5));
+        assert_eq!(retry_after("Too Many Requests"), None);
+        let pol = r#"{"status":402,"error":{"code":"FREE_LIMIT","message":"Free limit reached: 1 reply every 45 seconds per IP. Retry after 40s, or get"}}"#;
+        assert_eq!(retry_after(pol), Some(40));
+        assert!(is_wait_limit(402, pol));
+        assert!(!is_wait_limit(402, r#"{"error":"Payment Required"}"#));
     }
 
     #[test]

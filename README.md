@@ -56,10 +56,11 @@ O app não tem janela própria. A interface abre no navegador em `http://127.0.0
      - **Máxima qualidade:** Qwen3.5 9B;
      - opcional: Gemma 4 12B.
      A IA segue regras de editor: começa no gancho, um assunto por clipe e termina no punchline ou na risada.
-   - **OpenCode (grátis):** os modelos gratuitos do [OpenCode Zen](https://opencode.ai/zen), sem conta
-     (uma chave grátis aumenta os limites). Quando um modelo bate o limite de uso, o mesmo pedido, com
-     todo o contexto, vai para o próximo modelo gratuito; se todos acabarem, a IA do computador assume
-     (se estiver instalada), ou a escolha automática.
+   - **Grátis na nuvem (sem chave):** usa a IA aberta do [Pollinations](https://pollinations.ai), sem
+     conta e sem chave. Com uma chave do [OpenCode Zen](https://opencode.ai/zen), os modelos grátis dele
+     também entram na lista. Quando um modelo bate o limite de uso, o mesmo pedido, com todo o contexto,
+     vai para o próximo; se todos acabarem, a IA do computador assume (se estiver instalada), ou a
+     escolha automática.
    - API de IA: Groq, Google Gemini, OpenRouter, OpenAI, Ollama, LM Studio ou outra compatível com OpenAI.
    - Sem IA: uma heurística simples, sem modelo.
 4. **Diretor de edição** (inspirado no [HyperFrames](https://github.com/heygen-com/hyperframes)): a IA lê

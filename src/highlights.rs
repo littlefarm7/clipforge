@@ -429,7 +429,7 @@ pub async fn find(
                 0.0,
                 match cfg.llm_provider.as_str() {
                     "local" => "Carregando modelo de IA local",
-                    "opencode" => "Conectando ao OpenCode",
+                    "opencode" => "Conectando à IA grátis",
                     _ => "Conectando à IA",
                 },
             );

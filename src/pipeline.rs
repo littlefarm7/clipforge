@@ -413,7 +413,7 @@ async fn run_full(app: &App, id: &str, cancel: &CancellationToken) -> Result<()>
             .map(|m| m.name.to_string())
             .unwrap_or_else(|| cfg.llm_local_model.clone()),
         "api" => format!("{} (internet)", cfg.llm_api_model),
-        "opencode" => "OpenCode (modelos grátis)".to_string(),
+        "opencode" => "IA grátis na nuvem".to_string(),
         _ => "Sem IA (escolha automática)".to_string(),
     };
     app.update(id, true, |p| p.ai_model = ai_name);
@@ -448,7 +448,7 @@ async fn run_full(app: &App, id: &str, cancel: &CancellationToken) -> Result<()>
     if cfg.llm_provider == "opencode" {
         let used = crate::llm::LAST_MODEL.lock().unwrap().clone();
         if !used.is_empty() {
-            app.update(id, true, |p| p.ai_model = format!("OpenCode · {used}"));
+            app.update(id, true, |p| p.ai_model = used);
         }
     }
     if cands.is_empty() {

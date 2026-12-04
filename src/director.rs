@@ -194,7 +194,11 @@ pub async fn fetch_images(beats: &mut Vec<Beat>, dir: &Path, clip: &str) {
             b.image = file;
             continue;
         }
-        for lang in ["pt", "en"] {
+        // Duas tentativas por idioma: a Wikimedia às vezes recusa por excesso de pedidos
+        for lang in ["pt", "pt", "en", "en"] {
+            if b.image == file {
+                break;
+            }
             if let Some(url) = wiki_image(&client, lang, &b.text).await
                 && let Ok(r) = client
                     .get(&url)
@@ -209,6 +213,7 @@ pub async fn fetch_images(beats: &mut Vec<Beat>, dir: &Path, clip: &str) {
                 b.image = file.clone();
                 break;
             }
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
         }
     }
     for b in beats

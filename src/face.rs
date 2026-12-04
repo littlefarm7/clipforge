@@ -300,35 +300,34 @@ fn analyze_blocking(
             let div = if small_faces { 1 } else { 2 };
             let (sw, sh) = ((aw / div) as f64, (ah / div) as f64);
             // YuNet (marca a boca) quando disponível; senão o detector simples
-            let found: Vec<Found> =
-                match crate::yunet::detect_gray(&cur, aw, ah) {
-                    Some(d) => d
+            let found: Vec<Found> = match crate::yunet::detect_gray(&cur, aw, ah) {
+                Some(d) => d
+                    .into_iter()
+                    .map(|d| {
+                        let mut lm = d.lm;
+                        for p in lm.iter_mut() {
+                            *p = (p.0 - d.cx, p.1 - d.cy);
+                        }
+                        (d.cx, d.cy, d.w, d.h, Some(lm))
+                    })
+                    .collect(),
+                None => {
+                    let img = rustface::ImageData::new(&small, sw as u32, sh as u32);
+                    det.detect(&img)
                         .into_iter()
-                        .map(|d| {
-                            let mut lm = d.lm;
-                            for p in lm.iter_mut() {
-                                *p = (p.0 - d.cx, p.1 - d.cy);
-                            }
-                            (d.cx, d.cy, d.w, d.h, Some(lm))
+                        .map(|f| {
+                            let b = f.bbox();
+                            (
+                                (b.x() as f64 + b.width() as f64 / 2.0) / sw,
+                                (b.y() as f64 + b.height() as f64 / 2.0) / sh,
+                                b.width() as f64 / sw,
+                                b.height() as f64 / sh,
+                                None,
+                            )
                         })
-                        .collect(),
-                    None => {
-                        let img = rustface::ImageData::new(&small, sw as u32, sh as u32);
-                        det.detect(&img)
-                            .into_iter()
-                            .map(|f| {
-                                let b = f.bbox();
-                                (
-                                    (b.x() as f64 + b.width() as f64 / 2.0) / sw,
-                                    (b.y() as f64 + b.height() as f64 / 2.0) / sh,
-                                    b.width() as f64 / sw,
-                                    b.height() as f64 / sh,
-                                    None,
-                                )
-                            })
-                            .collect()
-                    }
-                };
+                        .collect()
+                }
+            };
             for (cx, cy, w, h, lm) in found {
                 // Associa à pessoa mais próxima com tamanho parecido
                 let best = tracks

@@ -413,7 +413,7 @@ details.adv[open] summary:before{content:"－ ";}
         <div class="hint" style="margin:0">É ela que assiste ao vídeo e escolhe os melhores momentos.</div>
         <div class="modes" id="modes">
           <div class="mode" data-v="local"><b>No meu computador</b><span>Grátis e funciona sem internet</span></div>
-          <div class="mode" data-v="opencode"><b>OpenCode (grátis)</b><span>Modelos gratuitos na internet; troca sozinho quando um bate o limite</span></div>
+          <div class="mode" data-v="opencode"><b>Grátis na nuvem</b><span>Sem chave e sem conta; troca sozinho de modelo quando um bate o limite</span></div>
           <div class="mode" data-v="online"><b>Groq / outra API</b><span>Com a sua chave</span></div>
           <div class="mode" data-v="none"><b>Sem IA</b><span>Mais rápido, cortes mais simples</span></div>
         </div>
@@ -426,10 +426,10 @@ details.adv[open] summary:before{content:"－ ";}
           <select id="s-whisper" onchange="useWhisper(this.value)"></select>
         </div>
         <div id="m-opencode" style="margin-top:14px">
-          <div class="hint" style="margin:0 0 8px">Funciona sem conta. Com uma chave do <a href="https://opencode.ai/zen" target="_blank">OpenCode Zen</a> (grátis), os limites de uso ficam maiores. Quando um modelo bate o limite, o KERF passa o mesmo pedido, com todo o contexto, para o próximo; se todos acabarem, usa a IA do computador (se houver) ou a escolha automática.</div>
+          <div class="hint" style="margin:0 0 8px">Funciona sem chave e sem conta, pelo <a href="https://pollinations.ai" target="_blank">Pollinations</a> (IA aberta e grátis). Se tiver uma chave do <a href="https://opencode.ai/zen" target="_blank">OpenCode Zen</a>, os modelos dele entram na lista. Quando um modelo bate o limite, o KERF passa o mesmo pedido, com todo o contexto, para o próximo; se todos acabarem, usa a IA do computador (se houver) ou a escolha automática.</div>
           <div class="row"><input id="s-oc-key" type="password" placeholder="Chave do OpenCode (opcional)"><button onclick="saveOpencode()">Salvar</button></div>
-          <label class="l">Modelos, em ordem de preferência (opcional)</label>
-          <input id="s-oc-models" placeholder="Vazio = todos os gratuitos, automático (ex.: big-pickle, deepseek-v4.1-flash-free)" onchange="setCfg({opencode_models:this.value})">
+          <label class="l">Modelos do OpenCode, em ordem de preferência (opcional)</label>
+          <input id="s-oc-models" placeholder="Vazio = todos os gratuitos do OpenCode, automático (ex.: big-pickle)" onchange="setCfg({opencode_models:this.value})">
         </div>
         <div id="m-online" style="margin-top:14px">
           <div class="hint" style="margin:0 0 8px">Código do serviço gratuito Groq (<a href="https://console.groq.com/keys" target="_blank">pegue o seu aqui</a>):</div>
@@ -618,7 +618,7 @@ function llmInfo(file){ return MODELS?.llm.find(m=>m.file===file); }
 function aiLabel(){
   if (!CFG) return '';
   if (CFG.llm_provider==='none') return 'Sem IA';
-  if (CFG.llm_provider==='opencode') return 'OpenCode · grátis';
+  if (CFG.llm_provider==='opencode') return 'Grátis na nuvem';
   if (CFG.llm_provider==='api') return (CFG.llm_api_model||'IA online')+' · internet';
   const m = llmInfo(CFG.llm_local_model);
   return m ? m.name.replace(/ \(Q4_K_M\)/,'').replace(' Instruct','') : CFG.llm_local_model;
@@ -634,7 +634,7 @@ function renderAI(){
     const tag = m.installed ? '✓ no computador' : p!==null ? `baixando ${p}%` : `baixa ${gb(m.size_mb)}`;
     return `<option value="${esc(m.file)}" ${local && m.file===CFG.llm_local_model?'selected':''}>${esc(m.name.replace(/ \(Q4_K_M\)/,''))} — ${tag}</option>`;
   });
-  opts.unshift(`<option value="__opencode" ${CFG.llm_provider==='opencode'?'selected':''}>OpenCode — modelos grátis na internet (troca sozinho)</option>`);
+  opts.unshift(`<option value="__opencode" ${CFG.llm_provider==='opencode'?'selected':''}>Grátis na nuvem — sem chave (troca sozinho)</option>`);
   if (!local && CFG.llm_provider!=='opencode') opts.unshift(`<option value="" selected>${esc(aiLabel())}</option>`);
   $('#q-ai').innerHTML = opts.join('');
   const m = llmInfo(CFG.llm_local_model), p = local ? dlPct('llm', CFG.llm_local_model) : null;
@@ -652,7 +652,7 @@ function renderAI(){
 }
 async function useModel(file){
   if (!file) return;
-  if (file==='__opencode') return setup({mode:'opencode', tier: CFG.tier || MACHINE?.recommended}, 'Agora a IA é o OpenCode (modelos grátis).');
+  if (file==='__opencode') return setup({mode:'opencode', tier: CFG.tier || MACHINE?.recommended}, 'Agora a IA é a grátis na nuvem (sem chave).');
   const m = llmInfo(file);
   setCfg({llm_provider:'local', llm_local_model:file});
   if (m && !m.installed && m.id) { await api('/api/models/download',{method:'POST',body:{kind:'llm',id:m.id}}).catch(()=>{}); toast(`Baixando ${m.name}… você já pode usar o KERF; ele espera o download terminar.`, 6000); poll(); }
@@ -1038,7 +1038,7 @@ function renderSettings(){
 }
 document.querySelectorAll('#modes .mode').forEach(x=>x.onclick=()=>pickMode(x.dataset.v));
 function pickMode(v){
-  if (v==='opencode') return setup({mode:'opencode', tier: CFG.tier || MACHINE?.recommended, key: $('#s-oc-key').value}, 'Pronto! Os cortes serão escolhidos pelos modelos grátis do OpenCode.');
+  if (v==='opencode') return setup({mode:'opencode', tier: CFG.tier || MACHINE?.recommended, key: $('#s-oc-key').value}, 'Pronto! Os cortes serão escolhidos pela IA grátis na nuvem.');
   if (v==='online'){ $('#m-local').style.display='none'; $('#m-online').style.display=''; document.querySelectorAll('#modes .mode').forEach(x=>x.classList.toggle('on', x.dataset.v==='online')); return; }
   if (v==='local') setup({mode:'local', tier: CFG.tier || MACHINE?.recommended}, 'Pronto! Usando a inteligência artificial do seu computador.');
   if (v==='none') setup({mode:'none', tier: CFG.tier || MACHINE?.recommended}, 'Pronto! Os cortes serão escolhidos automaticamente.');

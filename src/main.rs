@@ -616,7 +616,7 @@ async fn api_setup(State(app): State<App>, Json(req): Json<SetupReq>) -> ApiResu
             cfg.llm_api_key = key;
         }
         "opencode" => {
-            // IA dos cortes pelo OpenCode (grátis); transcrição continua no computador
+            // IA grátis na nuvem (Pollinations sem chave + OpenCode); transcrição no computador
             cfg.stt_provider = "local".into();
             cfg.whisper_model = tier.whisper_file.into();
             cfg.llm_provider = "opencode".into();
