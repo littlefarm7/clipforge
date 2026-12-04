@@ -34,10 +34,119 @@ fn is_context_overflow(body: &str) -> bool {
             && (b.contains("exceed") || b.contains("too long") || b.contains("maximum")))
 }
 
+/// Endereço do OpenCode Zen (compatível com OpenAI).
+pub const OPENCODE_BASE: &str = "https://opencode.ai/zen/v1";
+
+/// Endereço do OpenCode (pode ser trocado por KERF_OPENCODE_BASE para testes).
+fn opencode_base() -> String {
+    std::env::var("KERF_OPENCODE_BASE").unwrap_or_else(|_| OPENCODE_BASE.to_string())
+}
+
+/// Modelos gratuitos do OpenCode Zen em ordem de preferência, usados quando a lista
+/// online não pode ser lida. A lista real é lida de /models na hora.
+const OPENCODE_FREE: &[&str] = &[
+    "big-pickle",
+    "deepseek-v4.1-flash-free",
+    "mimo-v2.6-flash-free",
+    "nemotron-3.5-super-vl-free",
+    "iceman-free",
+    "flint-40b-free",
+    "jev-1.13-free",
+    "hy4-flash-free",
+    "nemotron-3.5-lightning-free",
+    "seaglass-alpha-free",
+];
+
+/// Último modelo do OpenCode que respondeu (para mostrar no projeto).
+pub static LAST_MODEL: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Modelos que bateram o limite recentemente: ficam de fora por um tempo (vale para o app todo).
+static COOLDOWN: std::sync::Mutex<Vec<(String, std::time::Instant)>> =
+    std::sync::Mutex::new(Vec::new());
+const COOLDOWN_SECS: u64 = 15 * 60;
+
+fn cooling(model: &str) -> bool {
+    let mut c = COOLDOWN.lock().unwrap();
+    c.retain(|(_, t)| t.elapsed().as_secs() < COOLDOWN_SECS);
+    c.iter().any(|(m, _)| m == model)
+}
+
+fn cool_down(model: &str) {
+    let mut c = COOLDOWN.lock().unwrap();
+    c.retain(|(m, _)| m != model);
+    c.push((model.to_string(), std::time::Instant::now()));
+}
+
+/// A resposta indica limite de uso, cota ou modelo indisponível: vale tentar outro modelo.
+fn should_switch(status: u16, body: &str) -> bool {
+    let b = body.to_lowercase();
+    status == 429
+        || status == 402
+        || status == 403
+        || status == 404
+        || status >= 500
+        || b.contains("limit")
+        || b.contains("quota")
+        || b.contains("rate")
+        || b.contains("not found")
+        || b.contains("unavailable")
+        || b.contains("overloaded")
+}
+
+/// Lista de modelos do OpenCode: a escolhida pela pessoa, ou os gratuitos disponíveis agora.
+async fn opencode_chain(cfg: &Config, client: &reqwest::Client) -> Vec<String> {
+    let mine: Vec<String> = cfg
+        .opencode_models
+        .split([',', '\n', ' '])
+        .map(|m| m.trim().to_string())
+        .filter(|m| !m.is_empty())
+        .collect();
+    if !mine.is_empty() {
+        return mine;
+    }
+    let mut free: Vec<String> = Vec::new();
+    if let Ok(r) = client
+        .get(format!("{}/models", opencode_base()))
+        .timeout(Duration::from_secs(15))
+        .send()
+        .await
+        && let Ok(v) = r.json::<serde_json::Value>().await
+        && let Some(list) = v["data"].as_array().or_else(|| v.as_array())
+    {
+        let ids: Vec<String> = list
+            .iter()
+            .filter_map(|m| m["id"].as_str().map(String::from))
+            .collect();
+        // Os conhecidos primeiro (na ordem de preferência), depois os novos gratuitos
+        for k in OPENCODE_FREE {
+            if ids.iter().any(|i| i == k) {
+                free.push(k.to_string());
+            }
+        }
+        for i in ids {
+            if i.ends_with("-free") && !free.contains(&i) {
+                free.push(i);
+            }
+        }
+    }
+    if free.is_empty() {
+        free = OPENCODE_FREE.iter().map(|s| s.to_string()).collect();
+    }
+    free
+}
+
 pub struct Llm {
     base: String,
     key: String,
     model: String,
+    /// Outros modelos para trocar sozinho quando um bate o limite (OpenCode)
+    chain: Vec<String>,
+    /// Modelo da lista que está sendo usado agora
+    current: std::sync::Mutex<usize>,
+    /// IA local de reserva, ligada só se todos os modelos online acabarem
+    fallback: tokio::sync::Mutex<Option<Box<Llm>>>,
+    /// Ajustes (para ligar a IA local de reserva)
+    cfg: Option<Config>,
     client: reqwest::Client,
     /// Mantém o llama-server vivo enquanto o cliente existir.
     _server: Option<Child>,
@@ -59,7 +168,34 @@ impl Llm {
                     base: cfg.llm_api_base.trim().trim_end_matches('/').to_string(),
                     key: cfg.llm_api_key.trim().to_string(),
                     model: cfg.llm_api_model.trim().to_string(),
+                    chain: vec![],
+                    current: Default::default(),
+                    fallback: Default::default(),
+                    cfg: None,
                     client: crate::models::http_client(),
+                    _server: None,
+                    is_local: false,
+                    ctx: 0,
+                    root: None,
+                }))
+            }
+            "opencode" => {
+                let client = crate::models::http_client();
+                let chain = opencode_chain(cfg, &client).await;
+                let key = cfg.opencode_key.trim();
+                Ok(Some(Llm {
+                    base: opencode_base(),
+                    key: if key.is_empty() {
+                        "public".into()
+                    } else {
+                        key.into()
+                    },
+                    model: chain.first().cloned().unwrap_or_default(),
+                    chain,
+                    current: Default::default(),
+                    fallback: Default::default(),
+                    cfg: Some(cfg.clone()),
+                    client,
                     _server: None,
                     is_local: false,
                     ctx: 0,
@@ -118,10 +254,69 @@ impl Llm {
         2.5
     }
 
+    /// Pergunta à IA. No OpenCode, se um modelo bate o limite de uso, o mesmo pedido
+    /// (com todo o contexto) vai para o próximo modelo gratuito; se todos acabarem, usa a
+    /// IA do computador, quando houver. Cada pedido é completo, então nada se perde na troca.
     pub async fn chat(&self, system: &str, user: &str, want_json: bool) -> Result<String> {
+        if self.chain.is_empty() {
+            return self.chat_with(&self.model, system, user, want_json).await;
+        }
+        let n = self.chain.len();
+        let start = *self.current.lock().unwrap();
+        let mut last_err = None;
+        for k in 0..n {
+            let i = (start + k) % n;
+            let model = &self.chain[i];
+            if k > 0 && cooling(model) {
+                continue;
+            }
+            match self.chat_with(model, system, user, want_json).await {
+                Ok(r) if !r.trim().is_empty() => {
+                    *self.current.lock().unwrap() = i;
+                    *LAST_MODEL.lock().unwrap() = model.clone();
+                    return Ok(r);
+                }
+                Ok(_) => {
+                    cool_down(model);
+                    last_err = Some(anyhow::anyhow!("{model} devolveu uma resposta vazia"));
+                }
+                Err(e) if e.is::<ContextOverflow>() => return Err(e),
+                Err(e) => {
+                    eprintln!("OpenCode: {model} indisponível, trocando de modelo ({e:#})");
+                    cool_down(model);
+                    last_err = Some(e);
+                }
+            }
+        }
+        // Todos os modelos online acabaram: IA do computador, se estiver instalada
+        if let Some(cfg) = &self.cfg
+            && paths::llm_models_dir().join(&cfg.llm_local_model).is_file()
+        {
+            let mut fb = self.fallback.lock().await;
+            if fb.is_none() {
+                eprintln!("OpenCode: limite de todos os modelos; usando a IA do computador");
+                *fb = Some(Box::new(start_local(cfg, &CancellationToken::new()).await?));
+            }
+            *LAST_MODEL.lock().unwrap() = format!("{} (no computador)", cfg.llm_local_model);
+            if let Some(local) = fb.as_ref() {
+                return Box::pin(local.chat(system, user, want_json)).await;
+            }
+        }
+        Err(last_err
+            .unwrap_or_else(|| anyhow::anyhow!("nenhum modelo do OpenCode disponível"))
+            .context("todos os modelos gratuitos do OpenCode atingiram o limite de uso"))
+    }
+
+    async fn chat_with(
+        &self,
+        model: &str,
+        system: &str,
+        user: &str,
+        want_json: bool,
+    ) -> Result<String> {
         let url = format!("{}/chat/completions", self.base);
         let mut body = json!({
-            "model": self.model,
+            "model": model,
             "temperature": 0.3,
             "messages": [
                 {"role": "system", "content": system},
@@ -155,8 +350,11 @@ impl Llm {
             let st = resp.status();
             if st.is_success() {
                 let v: serde_json::Value = resp.json().await?;
-                let content = v["choices"][0]["message"]["content"]
+                let msg = &v["choices"][0]["message"];
+                let content = msg["content"]
                     .as_str()
+                    .filter(|c| !c.trim().is_empty())
+                    .or_else(|| msg["reasoning_content"].as_str())
                     .unwrap_or("")
                     .to_string();
                 return Ok(content);
@@ -169,6 +367,13 @@ impl Llm {
             if st.as_u16() == 400 && body.get("response_format").is_some() {
                 body.as_object_mut().unwrap().remove("response_format");
                 continue;
+            }
+            // Na lista do OpenCode, limite de uso troca de modelo na hora (sem esperar)
+            if !self.chain.is_empty() && should_switch(st.as_u16(), &text) {
+                bail!(
+                    "{model} respondeu {st}: {}",
+                    text.chars().take(300).collect::<String>()
+                );
             }
             if (st.as_u16() == 429 || st.is_server_error()) && tries < 4 {
                 tokio::time::sleep(Duration::from_secs(8 * tries)).await;
@@ -270,6 +475,10 @@ async fn start_local(cfg: &Config, cancel: &CancellationToken) -> Result<Llm> {
         base: format!("{root}/v1"),
         key: String::new(),
         model: "local".into(),
+        chain: vec![],
+        current: Default::default(),
+        fallback: Default::default(),
+        cfg: None,
         client,
         _server: Some(child),
         is_local: true,

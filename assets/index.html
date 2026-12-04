@@ -249,8 +249,8 @@ main{max-width:1180px;margin:0 auto;padding:28px 18px 110px;display:flex;flex-di
 .sec{padding:20px 0;border-bottom:2px dashed var(--soft)}
 .sec:last-child{border-bottom:none}
 .sec h3{font-size:18px;margin-bottom:4px}
-.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:12px}
-@media(max-width:700px){.modes{grid-template-columns:1fr}}
+.modes{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:12px}
+@media(max-width:900px){.modes{grid-template-columns:1fr 1fr}}@media(max-width:520px){.modes{grid-template-columns:1fr}}
 .mode{border:var(--line);border-radius:var(--r);padding:12px;cursor:pointer;background:var(--paper);box-shadow:var(--sh-s);transition:transform .1s}
 .mode:hover{transform:translate(-2px,-2px)}
 .mode.on{background:var(--b)}
@@ -383,6 +383,8 @@ details.adv[open] summary:before{content:"－ ";}
       <div class="opt"><div class="t">Formato</div><div class="chips" id="q-aspect"></div></div>
       <div class="opt ai"><div class="t">Inteligência artificial</div><select id="q-ai" onchange="useModel(this.value)"></select><div class="hint" id="q-ai-h" style="margin:0"></div></div>
       <div class="opt" id="o-crop"><div class="t">Enquadramento</div><div class="chips" id="q-crop"></div></div>
+      <div class="opt"><div class="t">Edição dinâmica (IA)</div><label class="row" style="gap:10px"><span class="sw"><input type="checkbox" id="q-dir" onchange="quickSet({director:this.checked})"><i></i><span></span></span><span style="font-size:12.5px;font-weight:600">Zooms, textos e imagens do que é citado</span></label></div>
+      <div class="opt"><div class="t">Título-gancho</div><label class="row" style="gap:10px"><span class="sw"><input type="checkbox" id="q-hook" onchange="quickSet({hook_title:this.checked})"><i></i><span></span></span><span style="font-size:12.5px;font-weight:600">No topo, nos primeiros 3–5 s</span></label></div>
       <div class="opt" id="o-subs"><div class="t">Legendas</div><label class="row" style="gap:10px"><span class="sw"><input type="checkbox" id="q-subs" onchange="quickSet({subtitles:this.checked})"><i></i><span></span></span><span id="q-subs-t" style="font-size:12px;font-weight:700;text-transform:uppercase">Ligadas</span></label></div>
     </div>
   </section>
@@ -411,7 +413,8 @@ details.adv[open] summary:before{content:"－ ";}
         <div class="hint" style="margin:0">É ela que assiste ao vídeo e escolhe os melhores momentos.</div>
         <div class="modes" id="modes">
           <div class="mode" data-v="local"><b>No meu computador</b><span>Grátis e funciona sem internet</span></div>
-          <div class="mode" data-v="online"><b>Pela internet</b><span>Mais leve, precisa de internet</span></div>
+          <div class="mode" data-v="opencode"><b>OpenCode (grátis)</b><span>Modelos gratuitos na internet; troca sozinho quando um bate o limite</span></div>
+          <div class="mode" data-v="online"><b>Groq / outra API</b><span>Com a sua chave</span></div>
           <div class="mode" data-v="none"><b>Sem IA</b><span>Mais rápido, cortes mais simples</span></div>
         </div>
         <div id="m-local" style="margin-top:16px">
@@ -421,6 +424,12 @@ details.adv[open] summary:before{content:"－ ";}
           <div id="ai-models"></div>
           <label class="l">IA que transcreve o áudio</label>
           <select id="s-whisper" onchange="useWhisper(this.value)"></select>
+        </div>
+        <div id="m-opencode" style="margin-top:14px">
+          <div class="hint" style="margin:0 0 8px">Funciona sem conta. Com uma chave do <a href="https://opencode.ai/zen" target="_blank">OpenCode Zen</a> (grátis), os limites de uso ficam maiores. Quando um modelo bate o limite, o KERF passa o mesmo pedido, com todo o contexto, para o próximo; se todos acabarem, usa a IA do computador (se houver) ou a escolha automática.</div>
+          <div class="row"><input id="s-oc-key" type="password" placeholder="Chave do OpenCode (opcional)"><button onclick="saveOpencode()">Salvar</button></div>
+          <label class="l">Modelos, em ordem de preferência (opcional)</label>
+          <input id="s-oc-models" placeholder="Vazio = todos os gratuitos, automático (ex.: big-pickle, deepseek-v4.1-flash-free)" onchange="setCfg({opencode_models:this.value})">
         </div>
         <div id="m-online" style="margin-top:14px">
           <div class="hint" style="margin:0 0 8px">Código do serviço gratuito Groq (<a href="https://console.groq.com/keys" target="_blank">pegue o seu aqui</a>):</div>
@@ -598,10 +607,10 @@ function activeDownloads(){ return Object.values(STATE.downloads||{}).filter(d=>
 function configured(){
   if (!CFG || !MODELS) return true;
   const stt = CFG.stt_provider==='api' ? !!CFG.stt_api_key : (!!CFG.tier || installed('whisper', CFG.whisper_model));
-  const ai = CFG.llm_provider==='none' || (CFG.llm_provider==='api' ? !!CFG.llm_api_key || /localhost|127\.0\.0\.1/.test(CFG.llm_api_base) : (!!CFG.tier || installed('llm', CFG.llm_local_model)));
+  const ai = CFG.llm_provider==='none' || CFG.llm_provider==='opencode' || (CFG.llm_provider==='api' ? !!CFG.llm_api_key || /localhost|127\.0\.0\.1/.test(CFG.llm_api_base) : (!!CFG.tier || installed('llm', CFG.llm_local_model)));
   return stt && ai;
 }
-function modeOf(){ return CFG.llm_provider==='none' ? 'none' : (CFG.llm_provider==='api' ? 'online' : 'local'); }
+function modeOf(){ return CFG.llm_provider==='none' ? 'none' : CFG.llm_provider==='opencode' ? 'opencode' : (CFG.llm_provider==='api' ? 'online' : 'local'); }
 function tierInfo(id){ return MACHINE?.tiers.find(t=>t.id===id); }
 
 // ---------- Modelo de IA em uso ----------
@@ -609,6 +618,7 @@ function llmInfo(file){ return MODELS?.llm.find(m=>m.file===file); }
 function aiLabel(){
   if (!CFG) return '';
   if (CFG.llm_provider==='none') return 'Sem IA';
+  if (CFG.llm_provider==='opencode') return 'OpenCode · grátis';
   if (CFG.llm_provider==='api') return (CFG.llm_api_model||'IA online')+' · internet';
   const m = llmInfo(CFG.llm_local_model);
   return m ? m.name.replace(/ \(Q4_K_M\)/,'').replace(' Instruct','') : CFG.llm_local_model;
@@ -624,10 +634,11 @@ function renderAI(){
     const tag = m.installed ? '✓ no computador' : p!==null ? `baixando ${p}%` : `baixa ${gb(m.size_mb)}`;
     return `<option value="${esc(m.file)}" ${local && m.file===CFG.llm_local_model?'selected':''}>${esc(m.name.replace(/ \(Q4_K_M\)/,''))} — ${tag}</option>`;
   });
-  if (!local) opts.unshift(`<option value="" selected>${esc(aiLabel())}</option>`);
+  opts.unshift(`<option value="__opencode" ${CFG.llm_provider==='opencode'?'selected':''}>OpenCode — modelos grátis na internet (troca sozinho)</option>`);
+  if (!local && CFG.llm_provider!=='opencode') opts.unshift(`<option value="" selected>${esc(aiLabel())}</option>`);
   $('#q-ai').innerHTML = opts.join('');
   const m = llmInfo(CFG.llm_local_model), p = local ? dlPct('llm', CFG.llm_local_model) : null;
-  $('#q-ai-h').textContent = !local ? 'Mude em Ajustes → Inteligência artificial' : p!==null ? `Baixando o modelo: ${p}%` : (m?.installed ? (m.desc||'') : 'Será baixado no primeiro uso');
+  $('#q-ai-h').textContent = CFG.llm_provider==='opencode' ? 'Se um modelo bater o limite, o próximo continua do mesmo ponto.' : !local ? 'Mude em Ajustes → Inteligência artificial' : p!==null ? `Baixando o modelo: ${p}%` : (m?.installed ? (m.desc||'') : 'Será baixado no primeiro uso');
   // Lista em Ajustes
   const el = $('#ai-models'); if (!el) return;
   el.innerHTML = MODELS.llm.map(m=>{
@@ -641,6 +652,7 @@ function renderAI(){
 }
 async function useModel(file){
   if (!file) return;
+  if (file==='__opencode') return setup({mode:'opencode', tier: CFG.tier || MACHINE?.recommended}, 'Agora a IA é o OpenCode (modelos grátis).');
   const m = llmInfo(file);
   setCfg({llm_provider:'local', llm_local_model:file});
   if (m && !m.installed && m.id) { await api('/api/models/download',{method:'POST',body:{kind:'llm',id:m.id}}).catch(()=>{}); toast(`Baixando ${m.name}… você já pode usar o KERF; ele espera o download terminar.`, 6000); poll(); }
@@ -710,6 +722,7 @@ function renderQuick(){
   chips($('#q-dur'), DURS.map(([l,a,b])=>({html:`${l} ${a}–${b}s`,a,b})), d=>d.a===CFG.min_len && d.b===CFG.max_len, 'setDur');
   chips($('#q-aspect'), ASPECTS.map(([v,l,w,h])=>({v,html:`<span class="ar" style="width:${w}px;height:${h}px"></span> ${l}`})), x=>x.v===CFG.aspect, 'setAspect');
   chips($('#q-crop'), CROPS.map(([v,l])=>({v,html:l})), x=>x.v===CFG.crop_mode, 'setCrop');
+  $('#q-dir').checked = !!CFG.director; $('#q-hook').checked = !!CFG.hook_title;
   $('#q-subs').checked = !!CFG.subtitles; $('#q-subs-t').textContent = CFG.subtitles ? 'Ligadas' : 'Desligadas';
   // Enquadramento e legendas gerais só valem no Clássico; meme e lista têm duração própria
   $('#o-crop').style.display = st==='classic' ? '' : 'none';
@@ -1003,7 +1016,8 @@ function renderSettings(){
   if (!$('#settings').classList.contains('on')) return;
   const m = modeOf();
   document.querySelectorAll('#modes .mode').forEach(x=>x.classList.toggle('on', x.dataset.v===m));
-  $('#m-local').style.display = m==='local'?'':'none'; $('#m-online').style.display = m==='online'?'':'none';
+  $('#m-local').style.display = m==='local'?'':'none'; $('#m-online').style.display = m==='online'?'':'none'; $('#m-opencode').style.display = m==='opencode'?'':'none';
+  if (document.activeElement!==$('#s-oc-models')) $('#s-oc-models').value = CFG.opencode_models||'';
   const curTier = MACHINE?.tiers.find(t=>t.llm_file===CFG.llm_local_model && t.whisper_file===CFG.whisper_model)?.id;
   tierCards($('#tiers-settings'), curTier, 'pickTier');
   $('#tier-hint').textContent = curTier ? 'Ao trocar, os arquivos necessários são baixados sozinhos.' : 'Você escolheu os modelos à mão (veja abaixo). Clique numa qualidade para voltar ao conjunto pronto.';
@@ -1024,11 +1038,13 @@ function renderSettings(){
 }
 document.querySelectorAll('#modes .mode').forEach(x=>x.onclick=()=>pickMode(x.dataset.v));
 function pickMode(v){
+  if (v==='opencode') return setup({mode:'opencode', tier: CFG.tier || MACHINE?.recommended, key: $('#s-oc-key').value}, 'Pronto! Os cortes serão escolhidos pelos modelos grátis do OpenCode.');
   if (v==='online'){ $('#m-local').style.display='none'; $('#m-online').style.display=''; document.querySelectorAll('#modes .mode').forEach(x=>x.classList.toggle('on', x.dataset.v==='online')); return; }
   if (v==='local') setup({mode:'local', tier: CFG.tier || MACHINE?.recommended}, 'Pronto! Usando a inteligência artificial do seu computador.');
   if (v==='none') setup({mode:'none', tier: CFG.tier || MACHINE?.recommended}, 'Pronto! Os cortes serão escolhidos automaticamente.');
 }
 function pickTier(id){ setup({mode:'local', tier:id}, `Qualidade "${tierInfo(id).name}" escolhida. Os arquivos são baixados sozinhos.`); }
+function saveOpencode(){ setup({mode:'opencode', tier: CFG.tier || MACHINE?.recommended, key:$('#s-oc-key').value}, 'Chave do OpenCode salva.'); $('#s-oc-key').value=''; }
 function saveOnline(){ setup({mode:'online', key:$('#s-groq').value}, 'Pronto! Usando o serviço online.'); }
 function pickStyle(id){ const s=STYLES.find(x=>x.id===id); setCfg({sub_font:s.font, sub_color:s.color, sub_highlight:s.hl, sub_uppercase:s.upper, subtitles:true}); }
 function pickPos(i){ setCfg({sub_position:POSITIONS[i][0]}); }

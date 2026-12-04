@@ -5,6 +5,7 @@
 
 mod captions;
 mod config;
+mod director;
 mod edit;
 mod face;
 mod friendly;
@@ -18,6 +19,7 @@ mod render;
 mod state;
 mod structures;
 mod transcribe;
+mod yunet;
 
 use axum::extract::{DefaultBodyLimit, Multipart, Path as AxPath, State};
 use axum::http::{StatusCode, header};
@@ -613,6 +615,17 @@ async fn api_setup(State(app): State<App>, Json(req): Json<SetupReq>) -> ApiResu
             cfg.llm_api_model = "llama-3.3-70b-versatile".into();
             cfg.llm_api_key = key;
         }
+        "opencode" => {
+            // IA dos cortes pelo OpenCode (grátis); transcrição continua no computador
+            cfg.stt_provider = "local".into();
+            cfg.whisper_model = tier.whisper_file.into();
+            cfg.llm_provider = "opencode".into();
+            cfg.tier = tier.id.into();
+            if let Some(k) = req.key.as_ref().map(|k| k.trim()).filter(|k| !k.is_empty()) {
+                cfg.opencode_key = k.to_string();
+            }
+            needed.push(("whisper", tier.whisper_file));
+        }
         "none" => {
             cfg.stt_provider = "local".into();
             cfg.whisper_model = tier.whisper_file.into();
@@ -733,7 +746,8 @@ async fn framing_diagnostics(args: &[String]) -> anyhow::Result<()> {
     let dur: f64 = args.get(2).and_then(|s| s.parse().ok()).unwrap_or(30.0);
     let choice = args.get(3).map(String::as_str).unwrap_or("auto");
     let info = proc::probe(&video).await?;
-    let a = face::analyze(&video, start, dur, info.width, info.height).await?;
+    let mut a = face::analyze_opts(&video, start, dur, info.width, info.height, true).await?;
+    edit::merge_tracks(&mut a);
     let crop_frac = (info.height as f64 * 9.0 / 16.0) / info.width.max(1) as f64;
     let p = face::plan(&a, crop_frac, choice);
     println!(
@@ -744,7 +758,7 @@ async fn framing_diagnostics(args: &[String]) -> anyhow::Result<()> {
             "tracks": a.tracks,
             "hard_cuts": p.hard_cuts,
             "split_parts": p.split_parts,
-            "speakers": p.speakers.iter().map(|s| s.map(|t| t.to_string()).unwrap_or("-".into())).collect::<String>(),
+            "speakers": p.speakers.iter().map(|s| s.map(|t| t.to_string()).unwrap_or("-".into())).collect::<Vec<String>>(),
             "targets": p.targets.iter().map(|x| (x * 1000.0).round() / 1000.0).collect::<Vec<_>>(),
             "frames": a.frames.iter().map(|f| json!({
                 "voice": (f.voice * 1000.0).round() / 1000.0,
@@ -780,6 +794,22 @@ async fn structure_cli(args: &[String]) -> anyhow::Result<()> {
     }
     let cfg = Config::load();
     let info = proc::probe(&video).await?;
+    if cfg.director && structure != "classic" {
+        let token = tokio_util::sync::CancellationToken::new();
+        let llm = match cfg.llm_provider.as_str() {
+            "none" => None,
+            _ => llm::Llm::from_config(&cfg, &token).await.ok().flatten(),
+        };
+        let t0 = std::time::Instant::now();
+        let mut beats = director::compose(llm.as_ref(), &transcript, start, end).await;
+        director::fetch_images(&mut beats, &work, "teste").await;
+        eprintln!(
+            "diretor ({:.0} s): {}",
+            t0.elapsed().as_secs_f64(),
+            serde_json::to_string(&beats)?
+        );
+        clip.beats = beats;
+    }
     let job = render::RenderJob {
         cfg: &cfg,
         src: &video,

@@ -20,6 +20,10 @@ pub struct Config {
     pub llm_api_key: String,
     pub llm_api_model: String,
     pub llm_local_model: String,
+    /// Chave do OpenCode Zen (vazio = acesso público gratuito)
+    pub opencode_key: String,
+    /// Modelos do OpenCode em ordem de preferência (vazio = os gratuitos, automático)
+    pub opencode_models: String,
     /// Memória de contexto da IA local; 0 = automático (conforme a RAM)
     pub llm_ctx: u32,
     pub extra_prompt: String,
@@ -55,6 +59,10 @@ pub struct Config {
     pub watermark: String,
     /// "top", "middle" ou "bottom"
     pub watermark_position: String,
+    /// Título-gancho no topo nos primeiros segundos do clipe
+    pub hook_title: bool,
+    /// Edição dinâmica: a IA compõe zooms, textos e imagens de referência em cada clipe
+    pub director: bool,
 
     /// Nível de qualidade escolhido no modo local ("fast", "balanced", "best")
     pub tier: String,
@@ -78,6 +86,8 @@ impl Default for Config {
             llm_api_key: String::new(),
             llm_api_model: "llama-3.3-70b-versatile".into(),
             llm_local_model: "gemma-4-E4B-it-Q4_K_M.gguf".into(),
+            opencode_key: String::new(),
+            opencode_models: String::new(),
             llm_ctx: 0,
             extra_prompt: String::new(),
             max_clips: 6,
@@ -98,6 +108,8 @@ impl Default for Config {
             words_per_line: 3,
             watermark: String::new(),
             watermark_position: "top".into(),
+            hook_title: true,
+            director: true,
             tier: String::new(),
             threads: 0,
             ytdlp_args: String::new(),

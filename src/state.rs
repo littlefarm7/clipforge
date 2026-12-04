@@ -37,6 +37,22 @@ pub struct Clip {
     pub context: String,
     /// Momentos de uma lista (Top Momentos); vazio nas outras estruturas
     pub items: Vec<Moment>,
+    /// Composição de efeitos escrita pelo diretor de edição
+    pub beats: Vec<Beat>,
+}
+
+/// Um efeito da composição do diretor de edição (tempo no vídeo original).
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct Beat {
+    pub t: f64,
+    /// "punch", "text" ou "ref"
+    pub kind: String,
+    /// Palavra (punch), texto (text) ou o que mostrar (ref)
+    pub text: String,
+    pub dur: f64,
+    /// Imagem baixada para o efeito "ref" (arquivo na pasta do projeto)
+    pub image: String,
 }
 
 /// Um momento de uma lista do Top Momentos.

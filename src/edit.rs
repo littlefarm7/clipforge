@@ -209,6 +209,27 @@ impl Faces {
         ))
     }
 
+    /// Começo e fim do movimento de quem está em (cx, cy) num plano de `a` a `b`: a pessoa
+    /// mais perto desse ponto no começo e onde ela está no fim (None se ninguém se mexe).
+    pub fn pan(&self, cx: f64, cy: f64, a: f64, b: f64) -> Option<((f64, f64), (f64, f64))> {
+        if b - a < 1.2 {
+            return None;
+        }
+        let edge = 0.6f64.min((b - a) / 3.0);
+        let near = self.a.frames[self.range(a, a + edge)]
+            .iter()
+            .flat_map(|f| f.faces.iter())
+            .filter(|s| (s.cx - cx).abs() < 0.1 && (s.cy - cy).abs() < 0.15)
+            .min_by(|p, q| {
+                ((p.cx - cx).abs() + (p.cy - cy).abs())
+                    .total_cmp(&((q.cx - cx).abs() + (q.cy - cy).abs()))
+            })?
+            .track;
+        let (x0, y0, _) = self.pos(near, a, a + edge)?;
+        let (x1, y1, _) = self.pos(near, b - edge, b)?;
+        ((x1 - x0).abs() > 0.015 || (y1 - y0).abs() > 0.03).then_some(((x0, y0), (x1, y1)))
+    }
+
     /// Pessoa que mais aparece num intervalo (opcionalmente, diferente de `not`).
     pub fn most_seen(&self, a: f64, b: f64, not: Option<usize>) -> Option<usize> {
         let mut count: Vec<(usize, usize)> = Vec::new();
@@ -990,15 +1011,25 @@ pub async fn render(
             continue;
         }
         let small = matches!(st, "react_split" | "react_destaque");
-        let f = match face::analyze_opts(job.src, *a, b - a, job.info.width, job.info.height, small)
-            .await
+        // Analisa alguns segundos antes do clipe: quem já vinha falando ajuda a decidir
+        // quem fala logo no começo
+        let pre = (*a - 5.0).max(0.0);
+        let f = match face::analyze_opts(
+            job.src,
+            pre,
+            b - pre,
+            job.info.width,
+            job.info.height,
+            small,
+        )
+        .await
         {
             Ok(mut an) => {
                 merge_tracks(&mut an);
                 let crop_frac = (sh * wf / hf) / sw;
                 let plan = face::plan(&an, crop_frac.min(1.0), "speaker");
                 Some(Faces {
-                    t0: *a,
+                    t0: pre,
                     speakers: plan.speakers,
                     a: an,
                 })
@@ -1047,6 +1078,50 @@ pub async fn render(
     shots.retain(|s| s.b - s.a >= 0.5 / fps);
     if opts.emphasis_zoom && matches!(st, "turbo" | "cinema") {
         emphasis(&mut shots, &abs_words, rules.base_zoom);
+    }
+    // Diretor de edição: zoom rápido nas palavras fortes escolhidas (só o trecho da palavra)
+    let dynamic = cfg.director && matches!(st, "turbo" | "conversa" | "cinema" | "top");
+    let beats: Vec<crate::state::Beat> = if dynamic {
+        job.clip.beats.clone()
+    } else {
+        Vec::new()
+    };
+    let mut punched: Vec<f64> = Vec::new();
+    for b in beats.iter().filter(|b| b.kind == "punch") {
+        let Some(si) = shots.iter().position(|s| b.t >= s.a && b.t < s.b) else {
+            continue;
+        };
+        let s0 = shots[si];
+        let View::Crop { cx, cy, zoom } = s0.view else {
+            continue;
+        };
+        let p = parts[s0.part];
+        let snap = |t: f64| p.a + align(t - p.a, fps);
+        let (a, e) = (snap((b.t - 0.08).max(s0.a)), snap((b.t + b.dur).min(s0.b)));
+        if e - a < 0.3 {
+            continue;
+        }
+        let mut pieces = Vec::new();
+        if a - s0.a >= 0.25 {
+            pieces.push(Shot { b: a, ..s0 });
+        }
+        let start = if a - s0.a >= 0.25 { a } else { s0.a };
+        let end = if s0.b - e >= 0.25 { e } else { s0.b };
+        pieces.push(Shot {
+            a: start,
+            b: end,
+            view: View::Crop {
+                cx,
+                cy,
+                zoom: (zoom * 1.28).min(rules.base_zoom * 1.6),
+            },
+            ..s0
+        });
+        if s0.b - e >= 0.25 {
+            pieces.push(Shot { a: e, ..s0 });
+        }
+        punched.push(start);
+        shots.splice(si..=si, pieces);
     }
 
     // Linha do tempo do clipe final: onde cada trecho começa
@@ -1132,8 +1207,30 @@ pub async fn render(
                 } else {
                     ""
                 };
+                // A pessoa se mexe durante o plano: a câmera a acompanha em linha reta,
+                // com velocidade constante, do começo ao fim do plano
+                let pan = faces[mi]
+                    .as_ref()
+                    .and_then(|f| f.pan(cx, cy, s.a, s.b))
+                    .map(|((x0, y0), (x1, y1))| {
+                        let (ax, ay, _, _) =
+                            crop_rect(x0, y0, zoom, sw, sh, wf, hf, face_x, face_y);
+                        let (bx, by, _, _) =
+                            crop_rect(x1, y1, zoom, sw, sh, wf, hf, face_x, face_y);
+                        (ax, ay, bx, by)
+                    })
+                    .filter(|(ax, ay, bx, by)| ax.abs_diff(*bx) >= 6 || ay.abs_diff(*by) >= 6);
+                let pos = match pan {
+                    Some((ax, ay, bx, by)) => {
+                        let d = (b - a).max(0.1);
+                        format!(
+                            "x='{ax}+({bx}-{ax})*min(t/{d:.3}\\,1)':y='{ay}+({by}-{ay})*min(t/{d:.3}\\,1)'"
+                        )
+                    }
+                    None => format!("x={x}:y={y}"),
+                };
                 format!(
-                    "crop={cw}:{ch}:{x}:{y},scale={w}:{h}:flags=lanczos{sharp},setsar=1,format=yuv420p"
+                    "crop={cw}:{ch}:{pos},scale={w}:{h}:flags=lanczos{sharp},setsar=1,format=yuv420p"
                 )
             }
         };
@@ -1213,6 +1310,11 @@ afade=t=in:d={fade:.3},afade=t=out:st={:.4}:d={fade:.3}[p{pi}];",
                 if i > 0 && p.moment != parts[i - 1].moment {
                     fx_times.push(out_start[i] - SEP);
                 }
+            }
+        }
+        for b in beats.iter().filter(|b| b.kind != "punch") {
+            if let Some(t) = to_out(b.t) {
+                fx_times.push(t);
             }
         }
         if st == "react_destaque" {
@@ -1470,19 +1572,71 @@ pad={w}:{top_h}:(ow-iw)/2:(oh-ih)/2:black"
         ),
     };
     g.push_str(&layout);
+    let music = (!opts.music.trim().is_empty())
+        .then(|| paths::music_dir().join(opts.music.trim()))
+        .filter(|p| p.is_file());
+    // Imagens de referência (o que é citado aparece na tela) por cima do vídeo
+    let mut refs: Vec<(std::path::PathBuf, f64, f64)> = Vec::new();
+    for b in beats
+        .iter()
+        .filter(|b| b.kind == "ref" && !b.image.is_empty())
+    {
+        let path = job.work.join(&b.image);
+        if let Some(t) = to_out(b.t)
+            && path.is_file()
+            && refs.iter().all(|r| t - r.2 > 0.8)
+        {
+            refs.push((path, t, (t + b.dur).min(total - 0.1)));
+        }
+    }
+    let ref_base = n_in + usize::from(music.is_some());
+    let mut last = "vl".to_string();
+    for (k, (_, a, b)) in refs.iter().enumerate() {
+        let (bw, bh) = (even(wf * 0.84), even(hf * 0.34));
+        let _ = writeln!(
+            g,
+            "[{idx}:v]scale={bw}:{bh}:force_original_aspect_ratio=decrease:flags=lanczos,\
+pad=iw+20:ih+20:10:10:white,pad=iw+12:ih+12:0:0:black@0.0,format=rgba,\
+fade=t=in:st={a:.3}:d=0.18:alpha=1,fade=t=out:st={fo:.3}:d=0.2:alpha=1[rimg{k}];\
+[{last}][rimg{k}]overlay=x=(W-w)/2:y=H*0.07:enable='between(t,{a:.3},{b:.3})'[vr{k}];",
+            idx = ref_base + k,
+            fo = (b - 0.2).max(*a),
+        );
+        last = format!("vr{k}");
+    }
+    if last != "vl" {
+        let _ = writeln!(g, "[{last}]null[vl2];");
+    } else {
+        let _ = writeln!(g, "[vl]null[vl2];");
+    }
+    let callouts: Vec<(f64, f64, String)> = beats
+        .iter()
+        .filter(|b| b.kind == "text")
+        .filter_map(|b| to_out(b.t).map(|t| (t, (t + b.dur).min(total), b.text.clone())))
+        .collect();
+    // Título-gancho no topo nos primeiros segundos (as estruturas que já mostram um título
+    // próprio no topo ficam sem ele)
+    let own_title = match st {
+        "react_split" | "react_destaque" => opts.title,
+        "meme" | "top" => true,
+        _ => false,
+    };
+    let ass = if cfg.hook_title && !own_title {
+        captions::with_hook(ass, &sc, title)
+    } else {
+        ass
+    };
+    let ass = captions::with_callouts(ass, &sc, &callouts);
     let ass_name = format!("{}.ass", job.name);
     tokio::fs::write(job.work.join(&ass_name), ass).await?;
     let _ = writeln!(
         g,
-        "[vl]ass={ass_name}:fontsdir={}[vout];",
+        "[vl2]ass={ass_name}:fontsdir={}[vout];",
         render::quote_filter_path(&paths::fonts_dir())
     );
 
     // Música de fundo (abaixa sozinha quando alguém fala) e volume final
     let lufs = structures::loudness(st);
-    let music = (!opts.music.trim().is_empty())
-        .then(|| paths::music_dir().join(opts.music.trim()))
-        .filter(|p| p.is_file());
     match &music {
         Some(_) => {
             let vol = opts.music_volume.clamp(0.0, 1.0);
@@ -1525,6 +1679,18 @@ afade=t=out:st={:.3}:d=0.8,loudnorm=I={lufs}:TP=-1.0:LRA=9,aresample=48000[aout]
     if let Some(m) = &music {
         c.args(["-stream_loop", "-1", "-i"]).arg(m);
     }
+    for (img, _, _) in &refs {
+        c.args([
+            "-loop",
+            "1",
+            "-framerate",
+            &fps.to_string(),
+            "-t",
+            &format!("{total:.3}"),
+            "-i",
+        ])
+        .arg(img);
+    }
     c.args([
         graph_file_flag(),
         &script,
@@ -1561,7 +1727,9 @@ afade=t=out:st={:.3}:d=0.8,loudnorm=I={lufs}:TP=-1.0:LRA=9,aresample=48000[aout]
     .await
     .context("falha ao montar o clipe")?;
     render::thumbnail(job.work, job.name, total).await;
-    let _ = tokio::fs::remove_file(job.work.join(&script)).await;
+    if std::env::var_os("KERF_KEEP_GRAPH").is_none() {
+        let _ = tokio::fs::remove_file(job.work.join(&script)).await;
+    }
 
     // Descrição para a tela
     let info = structures::info(st).map(|i| i.name).unwrap_or(st);

@@ -466,7 +466,8 @@ pub async fn render(
     }
 
     let with_subs = cfg.subtitles && !job.transcript.words.is_empty();
-    if with_subs || cfg.watermark_text().is_some() {
+    let hook = cfg.hook_title && !job.clip.title.trim().is_empty();
+    if with_subs || cfg.watermark_text().is_some() || hook {
         let ass_name = format!("{}.ass", job.name);
         let ass = build_ass(
             cfg,
@@ -482,6 +483,12 @@ pub async fn render(
             sub_position,
             &split_parts,
         );
+        let ass = if hook {
+            let sc = crate::captions::Scene { cfg, w, h, dur };
+            crate::captions::with_hook(ass, &sc, &job.clip.title)
+        } else {
+            ass
+        };
         tokio::fs::write(job.work.join(&ass_name), ass).await?;
         let _ = write!(
             graph,

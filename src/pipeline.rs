@@ -413,6 +413,7 @@ async fn run_full(app: &App, id: &str, cancel: &CancellationToken) -> Result<()>
             .map(|m| m.name.to_string())
             .unwrap_or_else(|| cfg.llm_local_model.clone()),
         "api" => format!("{} (internet)", cfg.llm_api_model),
+        "opencode" => "OpenCode (modelos grátis)".to_string(),
         _ => "Sem IA (escolha automática)".to_string(),
     };
     app.update(id, true, |p| p.ai_model = ai_name);
@@ -444,6 +445,12 @@ async fn run_full(app: &App, id: &str, cancel: &CancellationToken) -> Result<()>
         })
         .await?;
     let ai_notice = ai_notice.or(notice);
+    if cfg.llm_provider == "opencode" {
+        let used = crate::llm::LAST_MODEL.lock().unwrap().clone();
+        if !used.is_empty() {
+            app.update(id, true, |p| p.ai_model = format!("OpenCode · {used}"));
+        }
+    }
     if cands.is_empty() {
         bail!("nenhum trecho adequado foi encontrado (tente diminuir a duração mínima)");
     }
@@ -492,6 +499,42 @@ sem repetir conteúdo. Para ter mais clipes, escolha uma duração mais curta.",
         (Some(a), Some(b)) => Some(format!("{a} {b}")),
         (a, b) => a.or(b),
     };
+    // Diretor de edição: a IA compõe os efeitos de cada clipe (menos no Clássico)
+    let mut clips = clips;
+    if cfg.director && structure != "classic" {
+        stage(app, id, "Planejando a edição", 0.0);
+        let llm = if cfg.llm_provider == "none" {
+            None
+        } else {
+            crate::llm::Llm::from_config(&cfg, cancel)
+                .await
+                .ok()
+                .flatten()
+        };
+        let total = clips.len().max(1);
+        for (i, c) in clips.iter_mut().enumerate() {
+            if cancel.is_cancelled() {
+                bail!("Cancelado");
+            }
+            let ranges: Vec<(f64, f64)> = if c.items.is_empty() {
+                vec![(c.start, c.end)]
+            } else {
+                c.items.iter().map(|m| (m.start, m.end)).collect()
+            };
+            let mut beats = Vec::new();
+            for (a, b) in ranges {
+                beats.extend(crate::director::compose(llm.as_ref(), &transcript, a, b).await);
+            }
+            crate::director::fetch_images(&mut beats, &dir, &c.name).await;
+            c.beats = beats;
+            stage(
+                app,
+                id,
+                "Planejando a edição",
+                (i + 1) as f32 / total as f32,
+            );
+        }
+    }
     app.update(id, true, |p| {
         p.clips = clips;
         p.notice = notice;

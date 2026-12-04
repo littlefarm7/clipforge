@@ -56,11 +56,16 @@ pub struct Analysis {
     pub tracks: usize,
 }
 
+/// Rosto encontrado: centro, largura, altura e pontos do rosto (YuNet).
+type Found = (f64, f64, f64, f64, Option<[(f64, f64); 5]>);
+
 struct Track {
     cx: f64,
     cy: f64,
     w: f64,
     h: f64,
+    /// Olhos, nariz e cantos da boca em relação ao centro do rosto (YuNet)
+    lm: Option<[(f64, f64); 5]>,
     last_seen: usize,
     ended: bool,
 }
@@ -294,12 +299,37 @@ fn analyze_blocking(
             };
             let div = if small_faces { 1 } else { 2 };
             let (sw, sh) = ((aw / div) as f64, (ah / div) as f64);
-            let img = rustface::ImageData::new(&small, sw as u32, sh as u32);
-            for f in det.detect(&img) {
-                let b = f.bbox();
-                let (w, h) = (b.width() as f64 / sw, b.height() as f64 / sh);
-                let cx = (b.x() as f64 + b.width() as f64 / 2.0) / sw;
-                let cy = (b.y() as f64 + b.height() as f64 / 2.0) / sh;
+            // YuNet (marca a boca) quando disponível; senão o detector simples
+            let found: Vec<Found> =
+                match crate::yunet::detect_gray(&cur, aw, ah) {
+                    Some(d) => d
+                        .into_iter()
+                        .map(|d| {
+                            let mut lm = d.lm;
+                            for p in lm.iter_mut() {
+                                *p = (p.0 - d.cx, p.1 - d.cy);
+                            }
+                            (d.cx, d.cy, d.w, d.h, Some(lm))
+                        })
+                        .collect(),
+                    None => {
+                        let img = rustface::ImageData::new(&small, sw as u32, sh as u32);
+                        det.detect(&img)
+                            .into_iter()
+                            .map(|f| {
+                                let b = f.bbox();
+                                (
+                                    (b.x() as f64 + b.width() as f64 / 2.0) / sw,
+                                    (b.y() as f64 + b.height() as f64 / 2.0) / sh,
+                                    b.width() as f64 / sw,
+                                    b.height() as f64 / sh,
+                                    None,
+                                )
+                            })
+                            .collect()
+                    }
+                };
+            for (cx, cy, w, h, lm) in found {
                 // Associa à pessoa mais próxima com tamanho parecido
                 let best = tracks
                     .iter_mut()
@@ -315,6 +345,9 @@ fn analyze_blocking(
                         t.cy += (cy - t.cy) * 0.5;
                         t.w += (w - t.w) * 0.5;
                         t.h += (h - t.h) * 0.5;
+                        if lm.is_some() {
+                            t.lm = lm;
+                        }
                         t.last_seen = i;
                     }
                     None => tracks.push(Track {
@@ -322,6 +355,7 @@ fn analyze_blocking(
                         cy,
                         w,
                         h,
+                        lm,
                         last_seen: i,
                         ended: false,
                     }),
@@ -352,21 +386,56 @@ fn analyze_blocking(
                 let reach = ((t.w * aw as f64) * 0.08).round().clamp(2.0, 8.0) as i32;
                 let (dx, dy) = head_shift(p, &cur, aw, ah, face, reach);
                 let (x0, x1) = (px(t.cx - 0.25 * t.w), px(t.cx + 0.25 * t.w));
-                let mouth_r = Rect {
-                    x0,
-                    x1,
-                    y0: py(top + 0.62 * t.h),
-                    y1: py(top + 1.0 * t.h),
+                let (mouth_r, eyes_r) = match t.lm {
+                    // Lábios entre os cantos da boca marcados pelo YuNet (funciona de perfil)
+                    Some(lm) => {
+                        let at = |k: usize| (t.cx + lm[k].0, t.cy + lm[k].1);
+                        let (m1, m2) = (at(3), at(4));
+                        let mw = (m1.0 - m2.0).abs().max(0.3 * t.w);
+                        let my = (m1.1 + m2.1) / 2.0;
+                        let mwh = mw * aw as f64 / ah as f64;
+                        let (e1, e2) = (at(0), at(1));
+                        let ew = (e1.0 - e2.0).abs().max(0.3 * t.w);
+                        let ey = (e1.1 + e2.1) / 2.0;
+                        let ewh = ew * aw as f64 / ah as f64;
+                        (
+                            Rect {
+                                x0: px(m1.0.min(m2.0) - 0.15 * mw),
+                                x1: px(m1.0.max(m2.0) + 0.15 * mw),
+                                y0: py(my - 0.3 * mwh),
+                                y1: py(my + 0.55 * mwh),
+                            },
+                            Rect {
+                                x0: px(e1.0.min(e2.0) - 0.1 * ew),
+                                x1: px(e1.0.max(e2.0) + 0.1 * ew),
+                                y0: py(ey - 0.25 * ewh),
+                                y1: py(ey + 0.25 * ewh),
+                            },
+                        )
+                    }
+                    None => (
+                        Rect {
+                            x0,
+                            x1,
+                            y0: py(top + 0.62 * t.h),
+                            y1: py(top + 1.0 * t.h),
+                        },
+                        Rect {
+                            x0,
+                            x1,
+                            y0: py(top + 0.22 * t.h),
+                            y1: py(top + 0.48 * t.h),
+                        },
+                    ),
                 };
-                let eyes_r = Rect {
-                    x0,
-                    x1,
-                    y0: py(top + 0.22 * t.h),
-                    y1: py(top + 0.48 * t.h),
-                };
+                if mouth_r.x1 <= mouth_r.x0 + 1 || mouth_r.y1 <= mouth_r.y0 + 1 {
+                    continue;
+                }
                 let m = shifted_diff(p, &cur, aw, ah, mouth_r, dx, dy, 1);
                 let e = shifted_diff(p, &cur, aw, ah, eyes_r, dx, dy, 1);
-                mouth = (m - e).max(0.0);
+                // Olhos e rosto mudando muito ao mesmo tempo: é um corte ou zoom dentro da
+                // imagem, não a boca. A medida não vale (fica de fora da decisão).
+                mouth = if e > 16.0 { f64::NAN } else { (m - e).max(0.0) };
             }
             obs.faces.push(Seen {
                 track: id,
@@ -388,6 +457,7 @@ fn analyze_blocking(
     for (f, v) in frames.iter_mut().zip(voice) {
         f.voice = v;
     }
+
     Ok(Analysis {
         tracks: tracks.len(),
         frames,
@@ -440,6 +510,20 @@ fn median(v: &mut [f64]) -> f64 {
     v[v.len() / 2]
 }
 
+/// Pesos da decisão de quem fala (podem ser ajustados por variáveis de ambiente para testes).
+fn mouth_w() -> f64 {
+    std::env::var("KERF_MOUTH_W")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.6)
+}
+fn sync_w() -> f64 {
+    std::env::var("KERF_SYNC_W")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2.5)
+}
+
 /// Decide quem fala em cada quadro.
 ///
 /// Retorna:
@@ -463,7 +547,15 @@ fn speaker_path(a: &Analysis, main: &[usize]) -> (Vec<Option<usize>>, Vec<Option
     let peak = vs.iter().cloned().fold(0.0, f64::max);
     // Sem nenhum silêncio no trecho, o "ruído de fundo" medido seria a própria voz:
     // o limite nunca passa da metade do pico.
-    let thresh = (floor * 2.5).max(peak * 0.08).min(peak * 0.5);
+    let fk: f64 = std::env::var("KERF_VOICE_K")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2.5);
+    let pk: f64 = std::env::var("KERF_VOICE_P")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0.08);
+    let thresh = (floor * fk).max(peak * pk).min(peak * 0.5);
     for v in vs.iter_mut() {
         *v = if *v > thresh { 1.0 } else { 0.0 };
     }
@@ -471,10 +563,24 @@ fn speaker_path(a: &Analysis, main: &[usize]) -> (Vec<Option<usize>>, Vec<Option
     // ou mais expressivas mexem mais o rosto mesmo caladas)
     let k = main.len();
     let mut act = vec![vec![f64::NAN; n]; k];
+    // Pessoa visível no quadro (mesmo quando a medida da boca não vale)
+    let mut seen = vec![vec![false; n]; k];
     for (fi, f) in a.frames.iter().enumerate() {
         for s in &f.faces {
             if let Some(j) = main.iter().position(|&m| m == s.track) {
                 act[j][fi] = s.mouth;
+                seen[j][fi] = true;
+            }
+        }
+    }
+    // Valores extremos (sobra de zoom ou corte) são limitados ao percentil 92 da pessoa
+    for row in act.iter_mut() {
+        let mut v: Vec<f64> = row.iter().copied().filter(|x| x.is_finite()).collect();
+        if v.len() >= 10 {
+            v.sort_by(|a, b| a.total_cmp(b));
+            let cap = v[v.len() * 92 / 100].max(0.5);
+            for x in row.iter_mut().filter(|x| x.is_finite()) {
+                *x = x.min(cap);
             }
         }
     }
@@ -494,7 +600,8 @@ fn speaker_path(a: &Analysis, main: &[usize]) -> (Vec<Option<usize>>, Vec<Option
     let smooth: Vec<Vec<f64>> = act
         .iter()
         .zip(&base)
-        .map(|(row, b)| {
+        .enumerate()
+        .map(|(j, (row, b))| {
             (0..n)
                 .map(|i| {
                     let lo = i.saturating_sub(4);
@@ -504,10 +611,52 @@ fn speaker_path(a: &Analysis, main: &[usize]) -> (Vec<Option<usize>>, Vec<Option
                         .copied()
                         .filter(|x| x.is_finite())
                         .collect();
-                    if row[i].is_nan() || vals.is_empty() {
+                    if !seen[j][i] {
                         f64::NAN
+                    } else if vals.is_empty() {
+                        1.0 // visível, mas sem medida confiável: nível de repouso
                     } else {
                         vals.iter().sum::<f64>() / vals.len() as f64 / b
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    // Sincronia boca × voz: quem fala mexe a boca junto com o volume do áudio. Correlação
+    // numa janela de ~1,7 s entre o movimento da boca e o envelope da voz.
+    let env: Vec<f64> = a.frames.iter().map(|f| f.voice).collect();
+    let sync: Vec<Vec<f64>> = act
+        .iter()
+        .enumerate()
+        .map(|(j, row)| {
+            (0..n)
+                .map(|i| {
+                    if !seen[j][i] {
+                        return 0.0;
+                    }
+                    let (lo, hi) = (i.saturating_sub(8), (i + 9).min(n));
+                    let pts: Vec<(f64, f64)> = (lo..hi)
+                        .filter(|&t| row[t].is_finite())
+                        .map(|t| (row[t], env[t]))
+                        .collect();
+                    if pts.len() < 6 {
+                        return 0.0;
+                    }
+                    let m = pts.len() as f64;
+                    let (mx, my) = (
+                        pts.iter().map(|p| p.0).sum::<f64>() / m,
+                        pts.iter().map(|p| p.1).sum::<f64>() / m,
+                    );
+                    let (mut sxy, mut sxx, mut syy) = (0.0, 0.0, 0.0);
+                    for (x, y) in &pts {
+                        sxy += (x - mx) * (y - my);
+                        sxx += (x - mx) * (x - mx);
+                        syy += (y - my) * (y - my);
+                    }
+                    if sxx < 1e-9 || syy < 1e-12 {
+                        0.0
+                    } else {
+                        sxy / (sxx * syy).sqrt()
                     }
                 })
                 .collect()
@@ -517,11 +666,32 @@ fn speaker_path(a: &Analysis, main: &[usize]) -> (Vec<Option<usize>>, Vec<Option
         if smooth[j][i].is_nan() {
             -8.0 // pessoa fora da imagem
         } else if vs[i] > 0.5 {
-            (0.15 + smooth[j][i]).ln()
+            mouth_w() * (0.15 + smooth[j][i]).ln() + sync_w() * sync[j][i]
         } else {
             0.0 // silêncio: ninguém ganha pontos
         }
     };
+    if std::env::var_os("KERF_DEBUG_SPK").is_some() {
+        for i in (0..n).step_by(5) {
+            let row: Vec<String> = (0..k)
+                .map(|j| {
+                    format!(
+                        "t{}: boca {:.2} sinc {:+.2} e {:+.2}",
+                        main[j],
+                        smooth[j][i],
+                        sync[j][i],
+                        emission(j, i)
+                    )
+                })
+                .collect();
+            eprintln!(
+                "{:5.1} voz {} | {}",
+                i as f64 / ANALYSIS_FPS,
+                vs[i],
+                row.join(" | ")
+            );
+        }
+    }
     let pref: Vec<Option<usize>> = (0..n)
         .map(|i| {
             if vs[i] < 0.5 {
@@ -533,7 +703,10 @@ fn speaker_path(a: &Analysis, main: &[usize]) -> (Vec<Option<usize>>, Vec<Option
         })
         .collect();
     // Viterbi
-    let switch_cost = 4.0;
+    let switch_cost = std::env::var("KERF_SWITCH")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(4.0);
     let mut score = vec![0.0f64; k];
     let mut back = vec![vec![0usize; k]; n];
     for i in 0..n {

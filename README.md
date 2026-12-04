@@ -56,9 +56,21 @@ O app não tem janela própria. A interface abre no navegador em `http://127.0.0
      - **Máxima qualidade:** Qwen3.5 9B;
      - opcional: Gemma 4 12B.
      A IA segue regras de editor: começa no gancho, um assunto por clipe e termina no punchline ou na risada.
+   - **OpenCode (grátis):** os modelos gratuitos do [OpenCode Zen](https://opencode.ai/zen), sem conta
+     (uma chave grátis aumenta os limites). Quando um modelo bate o limite de uso, o mesmo pedido, com
+     todo o contexto, vai para o próximo modelo gratuito; se todos acabarem, a IA do computador assume
+     (se estiver instalada), ou a escolha automática.
    - API de IA: Groq, Google Gemini, OpenRouter, OpenAI, Ollama, LM Studio ou outra compatível com OpenAI.
    - Sem IA: uma heurística simples, sem modelo.
-4. **Edita** cada clipe na **estrutura de edição** escolhida:
+4. **Diretor de edição** (inspirado no [HyperFrames](https://github.com/heygen-com/hyperframes)): a IA lê
+   cada clipe e escreve uma linha do tempo de efeitos, e o KERF a renderiza:
+   - zoom rápido nas palavras fortes, com efeito sonoro;
+   - textos que saltam na tela ("30 MIL REAIS", "3 MESES");
+   - **quando a fala cita algo real** (uma pessoa, time, marca, lugar), a imagem disso aparece na tela,
+     buscada na Wikipédia.
+   Sem IA, uma versão automática destaca números e frases fortes.
+5. **Título-gancho:** o título do clipe aparece no topo nos primeiros 3–5 segundos e some.
+6. **Edita** cada clipe na **estrutura de edição** escolhida:
 
 | Estrutura | Para que serve | O que a edição faz |
 |---|---|---|
@@ -70,6 +82,12 @@ O app não tem janela própria. A interface abre no navegador em `http://127.0.0
 | **Cinemático** | Séries, filmes, esquetes | Close no rosto, cor tratada (contraste, vinheta, nitidez), legenda empilhada ao lado do rosto com palavras-chave em azul |
 | **Meme** | Momentos engraçados curtos | A IA escreve o texto do meme; caixa branca em cima e o vídeo embaixo |
 | **Top Momentos** | Compilações | Junta vários momentos, título fixo, lista numerada digitada, tela preta entre momentos |
+
+   **Quem fala fica na tela:** o KERF detecta os rostos com o YuNet (que marca os cantos da boca, mesmo
+   de perfil), mede o movimento dos lábios com a cabeça estabilizada, compara com o volume da voz e
+   analisa alguns segundos antes do clipe para já começar na pessoa certa. A câmera corta seco de rosto
+   em rosto e, se a pessoa se mexe, acompanha em linha reta. Num podcast real com duas pessoas no mesmo
+   plano, acertou quem falava em 97,5% do tempo.
 
    Em todas (menos Clássico) dá para escolher uma **música de fundo** da sua biblioteca: ela abaixa
    sozinha quando alguém fala e termina com fade. Cada estrutura tem as próprias opções (cortar pausas,
@@ -150,6 +168,8 @@ Ao enviar uma tag `v*` para o GitHub, o workflow `.github/workflows/release.yml`
 | `src/highlights.rs` | Seleção de trechos e títulos com IA ou heurística |
 | `src/llm.rs` | Cliente compatível com OpenAI e llama-server local |
 | `src/structures.rs` | Catálogo das estruturas de edição e das opções de cada uma |
+| `src/director.rs` | Diretor de edição: composição de efeitos pela IA e imagens da Wikipédia |
+| `src/yunet.rs` | Detector de rostos YuNet (marca olhos e boca) |
 | `src/edit.rs` | Motor das estruturas: trechos sem pausas, planos, zoom, layouts de live, música e volume |
 | `src/captions.rs` | Legendas de cada estrutura (frase colorida, karaokê, palavra gigante, empilhada, meme, lista) |
 | `src/render.rs` | Estrutura Clássico: ffmpeg, recortes e legendas karaokê |

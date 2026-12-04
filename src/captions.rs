@@ -1093,3 +1093,116 @@ mod tests {
         );
     }
 }
+
+/// Título-gancho: aparece no topo nos primeiros 3–5 s (mais tempo para títulos longos),
+/// entra deslizando e some aos poucos. Acrescentado a qualquer legenda pronta.
+pub fn with_hook(ass: String, sc: &Scene, title: &str) -> String {
+    let title = title.trim();
+    if title.is_empty() || !ass.contains("\n[Events]") {
+        return ass;
+    }
+    let up = title.to_uppercase();
+    let lines = wrap(&up, 18);
+    let secs = (3.0 + up.chars().count() as f64 / 22.0)
+        .clamp(3.0, 5.0)
+        .min(sc.dur);
+    // Abaixo da marca d'água quando ela está no topo
+    let y = if sc.cfg.watermark_text().is_some() && sc.cfg.watermark_position == "top" {
+        0.15
+    } else {
+        0.10
+    } * sc.h as f64;
+    let st = style(
+        "Gancho",
+        "Poppins ExtraBold",
+        sc.px(74.0),
+        "&H00000000&",
+        "&H00FFFFFF&",
+        "&H00FFFFFF&",
+        false,
+        false,
+        true,
+        sc.px(18.0),
+        0,
+        8,
+        (0, 0, 0),
+    );
+    // A palavra mais longa fica amarela, sobre a caixa branca: destaque do gancho
+    let key = up
+        .split_whitespace()
+        .max_by_key(|w| w.chars().count())
+        .unwrap_or("")
+        .to_string();
+    let mut done = false;
+    let body = lines
+        .iter()
+        .map(|l| {
+            l.split(' ')
+                .map(|w| {
+                    if !done && w == key && lines.len() > 1 {
+                        done = true;
+                        format!("{{\\3c&H0040D4FF&}}{}{{\\3c&H00FFFFFF&}}", ass_escape(w))
+                    } else {
+                        ass_escape(w)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\\N");
+    let (x, y0, y1) = (sc.w as f64 / 2.0, y - sc.px(60.0) as f64, y);
+    let ev = format!(
+        "Dialogue: 8,{},{},Gancho,,0,0,0,,{{\\move({x:.0},{y0:.0},{x:.0},{y1:.0},0,220)\\fad(120,350)\\frz-2}}{body}\n",
+        ass_time(0.0),
+        ass_time(secs)
+    );
+    let ass = ass.replacen("\n[Events]", &format!("{st}\n[Events]"), 1);
+    format!("{ass}{ev}")
+}
+
+/// Textos de destaque do diretor de edição: saltam na tela (crescem e balançam) por
+/// pouco tempo, numa caixa amarela, no terço de cima. `items` = (início, fim, texto).
+pub fn with_callouts(ass: String, sc: &Scene, items: &[(f64, f64, String)]) -> String {
+    if items.is_empty() || !ass.contains("\n[Events]") {
+        return ass;
+    }
+    let st = style(
+        "Destaque",
+        "Archivo Black",
+        sc.px(96.0),
+        "&H00111111&",
+        &ass_color(YELLOW),
+        "&H00111111&",
+        false,
+        false,
+        true,
+        sc.px(16.0),
+        sc.px(8.0),
+        5,
+        (0, 0, 0),
+    );
+    let mut ev = String::new();
+    for (i, (a, b, text)) in items.iter().enumerate() {
+        let lines = wrap(text, 14)
+            .iter()
+            .map(|l| ass_escape(l))
+            .collect::<Vec<_>>()
+            .join("\\N");
+        let rot = if i % 2 == 0 { -4 } else { 4 };
+        event(
+            &mut ev,
+            7,
+            *a,
+            *b,
+            "Destaque",
+            &format!(
+                "{{\\pos({},{})\\frz{rot}\\fscx40\\fscy40\\t(0,140,\\fscx112\\fscy112)\\t(140,230,\\fscx100\\fscy100)\\fad(0,180)}}{lines}",
+                sc.w / 2,
+                (sc.h as f64 * 0.36).round()
+            ),
+        );
+    }
+    let ass = ass.replacen("\n[Events]", &format!("{st}\n[Events]"), 1);
+    format!("{ass}{ev}")
+}

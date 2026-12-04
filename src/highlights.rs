@@ -427,10 +427,10 @@ pub async fn find(
         _ => {
             progress(
                 0.0,
-                if cfg.llm_provider == "local" {
-                    "Carregando modelo de IA local"
-                } else {
-                    "Conectando à IA"
+                match cfg.llm_provider.as_str() {
+                    "local" => "Carregando modelo de IA local",
+                    "opencode" => "Conectando ao OpenCode",
+                    _ => "Conectando à IA",
                 },
             );
             match Llm::from_config(cfg, cancel).await {
