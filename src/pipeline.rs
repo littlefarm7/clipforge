@@ -503,7 +503,11 @@ sem repetir conteúdo. Para ter mais clipes, escolha uma duração mais curta.",
     let mut clips = clips;
     if cfg.director && structure != "classic" {
         stage(app, id, "Planejando a edição", 0.0);
-        let llm = if cfg.llm_provider == "none" {
+        // Modelos que sempre raciocinam (DeepSeek R1) levariam muitos minutos por clipe no
+        // computador: a edição usa a composição automática, que é instantânea
+        let slow_thinker =
+            cfg.llm_provider == "local" && crate::llm::always_thinks(&cfg.llm_local_model);
+        let llm = if cfg.llm_provider == "none" || slow_thinker {
             None
         } else {
             crate::llm::Llm::from_config(&cfg, cancel)

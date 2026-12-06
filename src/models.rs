@@ -103,7 +103,7 @@ pub fn llm_catalog() -> Vec<ModelInfo> {
             file: "DeepSeek-R1-0528-Qwen3-8B-Q4_K_M.gguf",
             url: "https://huggingface.co/unsloth/DeepSeek-R1-0528-Qwen3-8B-GGUF/resolve/main/DeepSeek-R1-0528-Qwen3-8B-Q4_K_M.gguf",
             size_mb: 4800,
-            desc: "DeepSeek (≈8 GB de RAM). Pensa antes de responder: escolhas caprichadas, porém mais lento; MIT.",
+            desc: "DeepSeek (≈8 GB de RAM). Pensa antes de escolher os cortes: caprichado, porém bem mais lento; MIT.",
         },
         ModelInfo {
             id: "qwen2.5-1.5b",
