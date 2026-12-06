@@ -16,6 +16,15 @@ pub struct ContextOverflow;
 /// Para APIs não há limite fixo: modelos que "pensam" antes de responder precisam de folga.
 const LOCAL_RESPONSE_TOKENS: u32 = 2048;
 
+/// Modelos que sempre "pensam" antes de responder (DeepSeek R1): o raciocínio vem antes do
+/// JSON e precisa de bem mais espaço.
+const THINKING_RESPONSE_TOKENS: u32 = 6144;
+
+/// O modelo local sempre raciocina antes de responder (não dá para desligar).
+pub fn always_thinks(file: &str) -> bool {
+    file.to_lowercase().contains("deepseek-r1")
+}
+
 impl std::fmt::Display for ContextOverflow {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("o trecho da transcrição é maior que o contexto do modelo de IA")
@@ -242,6 +251,8 @@ pub struct Llm {
     /// Mantém o llama-server vivo enquanto o cliente existir.
     _server: Option<Child>,
     pub is_local: bool,
+    /// Tokens reservados para a resposta do modelo local
+    resp_tokens: u32,
     /// Tamanho real do contexto do modelo local (tokens)
     pub ctx: u32,
     /// Endereço raiz do llama-server local (para /tokenize)
@@ -266,6 +277,7 @@ impl Llm {
                     client: crate::models::http_client(),
                     _server: None,
                     is_local: false,
+                    resp_tokens: LOCAL_RESPONSE_TOKENS,
                     ctx: 0,
                     root: None,
                 }))
@@ -284,6 +296,7 @@ impl Llm {
                     client,
                     _server: None,
                     is_local: false,
+                    resp_tokens: LOCAL_RESPONSE_TOKENS,
                     ctx: 0,
                     root: None,
                 }))
@@ -298,7 +311,7 @@ impl Llm {
         if self.is_local {
             // Reserva espaço para as instruções (~700 tokens) e para a resposta
             (self.ctx as usize)
-                .saturating_sub(LOCAL_RESPONSE_TOKENS as usize + 700)
+                .saturating_sub(self.resp_tokens as usize + 700)
                 .max(600)
         } else {
             // Planos gratuitos (ex.: Groq) limitam os tokens por minuto; blocos menores evitam recusas
@@ -308,7 +321,7 @@ impl Llm {
 
     /// Maior pedido (instruções + transcrição) aceito pelo modelo local.
     pub fn prompt_limit(&self) -> usize {
-        (self.ctx as usize).saturating_sub(LOCAL_RESPONSE_TOKENS as usize + 32)
+        (self.ctx as usize).saturating_sub(self.resp_tokens as usize + 32)
     }
 
     /// Conta os tokens com o tokenizador do próprio modelo (só no modelo local).
@@ -428,7 +441,7 @@ impl Llm {
             body["response_format"] = json!({"type": "json_object"});
         }
         if self.is_local {
-            body["max_tokens"] = json!(LOCAL_RESPONSE_TOKENS);
+            body["max_tokens"] = json!(self.resp_tokens);
             // Modelos que "pensam" antes de responder (Qwen3.5, Gemma 4): resposta direta,
             // bem mais rápida no computador
             body["chat_template_kwargs"] = json!({"enable_thinking": false});
@@ -554,6 +567,9 @@ async fn start_local(cfg: &Config, cancel: &CancellationToken) -> Result<Llm> {
         let ram = paths::total_ram_gb();
         if ram >= 15.0 {
             16384
+        } else if always_thinks(&cfg.llm_local_model) && (ram >= 7.5 || ram <= 0.0) {
+            // O raciocínio ocupa espaço: mais contexto para sobrar lugar para a transcrição
+            12288
         } else if ram >= 7.5 || ram <= 0.0 {
             8192
         } else {
@@ -624,6 +640,11 @@ async fn start_local(cfg: &Config, cancel: &CancellationToken) -> Result<Llm> {
         client,
         _server: Some(child),
         is_local: true,
+        resp_tokens: if always_thinks(&cfg.llm_local_model) {
+            THINKING_RESPONSE_TOKENS
+        } else {
+            LOCAL_RESPONSE_TOKENS
+        },
         ctx,
         root: Some(root),
     })

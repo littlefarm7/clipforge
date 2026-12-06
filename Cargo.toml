@@ -1,6 +1,6 @@
 [package]
 name = "kerf"
-version = "1.3.1"
+version = "1.3.2"
 edition = "2024"
 description = "Gerador de clipes curtos e virais a partir de vídeos longos, local e gratuito"
 license = "MIT"

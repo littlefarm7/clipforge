@@ -54,7 +54,7 @@ O app não tem janela própria. A interface abre no navegador em `http://127.0.0
      - **Leve:** Qwen3 4B Instruct 2507;
      - **Equilibrado (padrão):** Gemma 4 E4B, do Google;
      - **Máxima qualidade:** Qwen3.5 9B;
-     - opcional: Gemma 4 12B.
+     - opcionais: Gemma 4 12B e DeepSeek R1 0528 8B (pensa antes de responder: mais caprichado, porém mais lento).
      A IA segue regras de editor: começa no gancho, um assunto por clipe e termina no punchline ou na risada.
    - **Grátis na nuvem (sem chave):** usa a IA aberta do [Pollinations](https://pollinations.ai), sem
      conta e sem chave. Com uma chave do [OpenCode Zen](https://opencode.ai/zen), os modelos grátis dele
