@@ -1572,11 +1572,40 @@ pad={w}:{top_h}:(ow-iw)/2:(oh-ih)/2:black"
         ),
     };
     g.push_str(&layout);
+    // A Skill do canal pode trazer a própria legenda no lugar da legenda da estrutura
+    let ass = match &opts.caption {
+        Some(cs) if matches!(st, "turbo" | "conversa" | "cinema") => {
+            let c2 = Config {
+                sub_font: cs.font.clone(),
+                sub_size: cs.size,
+                sub_color: cs.color.clone(),
+                sub_highlight: cs.highlight.clone(),
+                sub_position: cs.position.clone(),
+                sub_uppercase: cs.uppercase,
+                words_per_line: cs.words,
+                ..cfg.clone()
+            };
+            let words: Vec<crate::transcribe::Word> = owords
+                .iter()
+                .map(|o| crate::transcribe::Word {
+                    start: o.start,
+                    end: o.end,
+                    text: if opts.censor && captions::is_profane(&o.text) {
+                        captions::leet(&o.text)
+                    } else {
+                        o.text.clone()
+                    },
+                })
+                .collect();
+            render::build_ass(&c2, &words, 0.0, total, w, h, None, &[])
+        }
+        _ => ass,
+    };
     let music = (!opts.music.trim().is_empty())
         .then(|| paths::music_dir().join(opts.music.trim()))
         .filter(|p| p.is_file());
     // Imagens de referência (o que é citado aparece na tela) por cima do vídeo
-    let mut refs: Vec<(std::path::PathBuf, f64, f64)> = Vec::new();
+    let mut refs: Vec<(std::path::PathBuf, f64, f64, bool)> = Vec::new();
     for b in beats
         .iter()
         .filter(|b| b.kind == "ref" && !b.image.is_empty())
@@ -1586,22 +1615,42 @@ pad={w}:{top_h}:(ow-iw)/2:(oh-ih)/2:black"
             && path.is_file()
             && refs.iter().all(|r| t - r.2 > 0.8)
         {
-            refs.push((path, t, (t + b.dur).min(total - 0.1)));
+            refs.push((
+                path,
+                t,
+                (t + b.dur).min(total - 0.1),
+                b.mode == "fullscreen",
+            ));
         }
     }
     let ref_base = n_in + usize::from(music.is_some());
     let mut last = "vl".to_string();
-    for (k, (_, a, b)) in refs.iter().enumerate() {
+    for (k, (file, a, b, full)) in refs.iter().enumerate() {
         let (bw, bh) = (even(wf * 0.84), even(hf * 0.34));
-        let _ = writeln!(
-            g,
-            "[{idx}:v]scale={bw}:{bh}:force_original_aspect_ratio=decrease:flags=lanczos,\
+        let idx = ref_base + k;
+        // Um vídeo começa do início quando o insert entra; uma imagem já cobre o clipe todo
+        let shift = if is_video_ref(file) {
+            format!("fps={fps},setpts=PTS-STARTPTS+{a:.3}/TB,")
+        } else {
+            String::new()
+        };
+        if *full {
+            let _ = writeln!(
+                g,
+                "[{idx}:v]{shift}scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,\
+crop={w}:{h},setsar=1[rimg{k}];\
+[{last}][rimg{k}]overlay=x=0:y=0:eof_action=pass:enable='between(t,{a:.3},{b:.3})'[vr{k}];",
+            );
+        } else {
+            let _ = writeln!(
+                g,
+                "[{idx}:v]{shift}scale={bw}:{bh}:force_original_aspect_ratio=decrease:flags=lanczos,\
 pad=iw+20:ih+20:10:10:white,pad=iw+12:ih+12:0:0:black@0.0,format=rgba,\
 fade=t=in:st={a:.3}:d=0.18:alpha=1,fade=t=out:st={fo:.3}:d=0.2:alpha=1[rimg{k}];\
-[{last}][rimg{k}]overlay=x=(W-w)/2:y=H*0.07:enable='between(t,{a:.3},{b:.3})'[vr{k}];",
-            idx = ref_base + k,
-            fo = (b - 0.2).max(*a),
-        );
+[{last}][rimg{k}]overlay=x=(W-w)/2:y=H*0.07:eof_action=pass:enable='between(t,{a:.3},{b:.3})'[vr{k}];",
+                fo = (b - 0.2).max(*a),
+            );
+        }
         last = format!("vr{k}");
     }
     if last != "vl" {
@@ -1636,7 +1685,7 @@ fade=t=in:st={a:.3}:d=0.18:alpha=1,fade=t=out:st={fo:.3}:d=0.2:alpha=1[rimg{k}];
     );
 
     // Música de fundo (abaixa sozinha quando alguém fala) e volume final
-    let lufs = structures::loudness(st);
+    let lufs = opts.lufs.unwrap_or_else(|| structures::loudness(st));
     match &music {
         Some(_) => {
             let vol = opts.music_volume.clamp(0.0, 1.0);
@@ -1679,7 +1728,18 @@ afade=t=out:st={:.3}:d=0.8,loudnorm=I={lufs}:TP=-1.0:LRA=9,aresample=48000[aout]
     if let Some(m) = &music {
         c.args(["-stream_loop", "-1", "-i"]).arg(m);
     }
-    for (img, _, _) in &refs {
+    for (img, a, b, _) in &refs {
+        if is_video_ref(img) {
+            c.args([
+                "-stream_loop",
+                "-1",
+                "-t",
+                &format!("{:.3}", b - a + 0.2),
+                "-i",
+            ])
+            .arg(img);
+            continue;
+        }
         c.args([
             "-loop",
             "1",
@@ -1751,6 +1811,10 @@ afade=t=out:st={:.3}:d=0.8,loudnorm=I={lufs}:TP=-1.0:LRA=9,aresample=48000[aout]
         desc.push_str(" · com música");
     }
     Ok(desc)
+}
+
+fn is_video_ref(p: &std::path::Path) -> bool {
+    crate::inserts::is_video(&p.to_string_lossy())
 }
 
 #[cfg(test)]

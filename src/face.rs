@@ -20,7 +20,7 @@ static MODEL: &[u8] = include_bytes!("../assets/seeta_fd_frontal_v1.0.bin");
 
 /// Quadros por segundo da análise.
 pub const ANALYSIS_FPS: f64 = 10.0;
-/// Largura dos quadros analisados (pixels).
+/// Lado maior dos quadros analisados (pixels).
 const AW: u32 = 640;
 /// Detecta rostos a cada N quadros; entre detecções as pessoas mantêm a posição.
 const DETECT_EVERY: usize = 3;
@@ -231,9 +231,12 @@ fn analyze_blocking(
     src_h: u32,
     small_faces: bool,
 ) -> Result<Analysis> {
-    let aw = AW as usize;
-    let ah =
-        ((((AW as f64) * src_h as f64 / src_w.max(1) as f64) / 2.0).round() as usize * 2).max(2);
+    // O lado maior tem AW pixels: vídeos verticais também cabem no detector YuNet
+    let side = |x: u32| {
+        let big = src_w.max(src_h).max(1) as f64;
+        (((AW as f64 * x as f64 / big) / 2.0).round() as usize * 2).max(2)
+    };
+    let (aw, ah) = (side(src_w), side(src_h));
     let mut child = std_command(paths::ffmpeg())
         .args([
             "-hide_banner",

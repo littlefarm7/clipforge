@@ -39,6 +39,44 @@ pub struct Clip {
     pub items: Vec<Moment>,
     /// Composição de efeitos escrita pelo diretor de edição
     pub beats: Vec<Beat>,
+    /// Quem escreveu a composição: "ai" ou "auto"
+    pub planned_by: String,
+    /// Inspeção do último arquivo gerado
+    pub inspection: Option<crate::inspect::Inspection>,
+    /// Quando ficou pronto
+    pub finished: u64,
+}
+
+/// Um possível corte, avaliado pela IA e à espera da revisão da pessoa.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+#[serde(default)]
+pub struct Candidate {
+    pub index: u32,
+    pub start: f64,
+    pub end: f64,
+    /// Trecho sugerido pela IA, antes de ajustes da pessoa
+    pub ai_start: f64,
+    pub ai_end: f64,
+    pub title: String,
+    pub subject: String,
+    /// Quantas pessoas falam (estimado pela IA pela transcrição)
+    pub people: u32,
+    pub context: String,
+    pub hook: String,
+    pub conclusion: String,
+    pub emotions: Vec<String>,
+    /// Notas de 0 a 10 por critério
+    pub scores: std::collections::BTreeMap<String, f64>,
+    /// Nota final (0 a 100), calculada com os pesos da Skill. Não é previsão de viralização.
+    pub score: u32,
+    pub reason: String,
+    pub problems: Vec<String>,
+    pub text: String,
+    /// Entre os melhores depois de diversificar os assuntos
+    pub recommended: bool,
+    /// "" (à espera), "approved" ou "rejected"
+    pub decision: String,
+    pub reject_reason: String,
 }
 
 /// Um efeito da composição do diretor de edição (tempo no vídeo original).
@@ -51,8 +89,12 @@ pub struct Beat {
     /// Palavra (punch), texto (text) ou o que mostrar (ref)
     pub text: String,
     pub dur: f64,
-    /// Imagem baixada para o efeito "ref" (arquivo na pasta do projeto)
+    /// Imagem ou vídeo do insert "ref" (arquivo na pasta do projeto)
     pub image: String,
+    /// "overlay" (por cima) ou "fullscreen" (tela cheia); vazio = por cima
+    pub mode: String,
+    /// De onde veio o insert, com autor e licença, para conferir antes de publicar
+    pub credit: Option<crate::inserts::Credit>,
 }
 
 /// Um momento de uma lista do Top Momentos.
@@ -87,6 +129,25 @@ pub struct Project {
     /// IA que escolheu os trechos (nome para mostrar)
     pub ai_model: String,
     pub clips: Vec<Clip>,
+    /// Canal dono do projeto ("" = corte rápido, fora de canais)
+    pub channel: String,
+    /// Skills usadas, com a versão ("selecao v2")
+    pub skills: Vec<String>,
+    pub candidates: Vec<Candidate>,
+}
+
+/// Andamento de um trabalho que não é um projeto (estudo de referência, Blueprint...).
+#[derive(Debug, Clone, Serialize, Default)]
+pub struct Task {
+    pub id: String,
+    pub channel: String,
+    pub label: String,
+    pub stage: String,
+    pub progress: f32,
+    /// "queued", "running", "done", "error", "cancelled"
+    pub status: String,
+    pub error: Option<String>,
+    pub updated: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -95,6 +156,12 @@ pub enum Job {
     Full(String),
     /// Re-renderiza um clipe.
     Clip(String, u32),
+    /// Produz os cortes aprovados de um projeto de canal.
+    Produce(String),
+    /// Estuda uma referência de um canal (canal, referência).
+    Study(String, String),
+    /// Junta as referências nos Blueprints e gera as Skills para revisão.
+    Molde(String),
 }
 
 pub struct Inner {
@@ -104,7 +171,13 @@ pub struct Inner {
     pub cancels: Mutex<HashMap<String, CancellationToken>>,
     pub downloads: Mutex<HashMap<String, DownloadState>>,
     pub shutdown: tokio::sync::Notify,
+    pub tasks: Mutex<HashMap<String, Task>>,
+    /// Conversas do agente que estão respondendo agora
+    pub agent_busy: Mutex<std::collections::HashSet<String>>,
 }
+
+/// Pasta de cada projeto. Os de canal ficam dentro do canal.
+static DIRS: RwLock<Option<HashMap<String, PathBuf>>> = RwLock::new(None);
 
 #[derive(Clone)]
 pub struct App(pub Arc<Inner>);
@@ -126,10 +199,15 @@ pub fn now() -> u64 {
 impl App {
     pub fn new(queue: mpsc::UnboundedSender<Job>) -> Self {
         let mut projects = HashMap::new();
-        for e in std::fs::read_dir(paths::projects_dir())
-            .into_iter()
-            .flatten()
-            .flatten()
+        let mut roots = vec![paths::projects_dir()];
+        roots.extend(
+            crate::channels::list()
+                .iter()
+                .map(|c| crate::channels::root().join(&c.id).join("projects")),
+        );
+        for e in roots
+            .iter()
+            .flat_map(|r| std::fs::read_dir(r).into_iter().flatten().flatten())
         {
             let p = e.path().join("project.json");
             if let Some(mut pr) = std::fs::read_to_string(&p)
@@ -156,7 +234,18 @@ impl App {
                             };
                     }
                 }
+                Self::register_dir(&pr.id, e.path());
                 projects.insert(pr.id.clone(), pr);
+            }
+        }
+        // Estudos interrompidos ao fechar o app podem ser refeitos com um clique
+        for c in crate::channels::list() {
+            for mut r in crate::channels::references(&c.id) {
+                if r.status == "running" || r.status == "queued" {
+                    r.status = "error".into();
+                    r.error = Some("Interrompido. Clique em \"Estudar de novo\".".into());
+                    let _ = crate::channels::save_reference(&c.id, &r);
+                }
             }
         }
         App(Arc::new(Inner {
@@ -166,6 +255,8 @@ impl App {
             cancels: Mutex::new(HashMap::new()),
             downloads: Mutex::new(HashMap::new()),
             shutdown: tokio::sync::Notify::new(),
+            tasks: Mutex::new(HashMap::new()),
+            agent_busy: Mutex::new(Default::default()),
         }))
     }
 
@@ -173,8 +264,30 @@ impl App {
         self.config.read().unwrap().clone()
     }
 
+    pub fn register_dir(id: &str, dir: PathBuf) {
+        DIRS.write()
+            .unwrap()
+            .get_or_insert_with(HashMap::new)
+            .insert(id.to_string(), dir);
+    }
+
     pub fn project_dir(id: &str) -> PathBuf {
-        paths::projects_dir().join(id)
+        DIRS.read()
+            .unwrap()
+            .as_ref()
+            .and_then(|m| m.get(id).cloned())
+            .unwrap_or_else(|| paths::projects_dir().join(id))
+    }
+
+    /// Cria ou atualiza o andamento de um trabalho.
+    pub fn task(&self, id: &str, f: impl FnOnce(&mut Task)) {
+        let mut m = self.tasks.lock().unwrap();
+        let t = m.entry(id.to_string()).or_insert_with(|| Task {
+            id: id.to_string(),
+            ..Default::default()
+        });
+        f(t);
+        t.updated = now();
     }
 
     pub fn get(&self, id: &str) -> Option<Project> {

@@ -132,6 +132,35 @@ pub fn llm_catalog() -> Vec<ModelInfo> {
     ]
 }
 
+/// Arquivo de visão (mmproj) que acompanha um modelo local: permite ver quadros de vídeo.
+pub fn vision_catalog() -> Vec<ModelInfo> {
+    vec![ModelInfo {
+        id: "vision-gemma4-e4b",
+        name: "Visão do Gemma 4 E4B",
+        file: "mmproj-gemma-4-E4B-it-F16.gguf",
+        url: "https://huggingface.co/unsloth/gemma-4-E4B-it-GGUF/resolve/main/mmproj-F16.gguf",
+        size_mb: 990,
+        desc: "Deixa o Gemma 4 E4B ver os quadros dos vídeos de referência (legendas, títulos, inserts).",
+    }]
+}
+
+pub fn vision_file(llm: &str) -> Option<ModelInfo> {
+    (llm == "gemma-4-E4B-it-Q4_K_M.gguf")
+        .then(|| vision_catalog().into_iter().next())
+        .flatten()
+}
+
+/// Modelo local pronto para ver imagens: o preferido, ou outro que já esteja instalado.
+pub fn local_vision_model(preferred: &str) -> Option<String> {
+    [preferred, "gemma-4-E4B-it-Q4_K_M.gguf"]
+        .into_iter()
+        .find(|m| {
+            dir_for("llm").join(m).is_file()
+                && vision_file(m).is_some_and(|v| dir_for("llm").join(v.file).is_file())
+        })
+        .map(String::from)
+}
+
 /// Modelos da versão anterior trocados pelos novos do mesmo nível.
 pub fn upgraded_llm(file: &str) -> Option<&'static str> {
     match file {
@@ -161,9 +190,20 @@ pub struct Tier {
 pub fn tiers() -> Vec<Tier> {
     vec![
         Tier {
+            id: "mini",
+            name: "Mínimo",
+            desc: "Para computadores com pouca memória. Cortes simples.",
+            whisper_id: "base",
+            whisper_file: "ggml-base.bin",
+            llm_id: "qwen2.5-1.5b",
+            llm_file: "qwen2.5-1.5b-instruct-q4_k_m.gguf",
+            size_mb: 1262,
+            min_ram_gb: 4.0,
+        },
+        Tier {
             id: "fast",
             name: "Leve",
-            desc: "Funciona em qualquer computador. Cortes bons, mais rápido.",
+            desc: "Cortes bons e mais rápido.",
             whisper_id: "base",
             whisper_file: "ggml-base.bin",
             llm_id: "qwen3-4b-2507",
@@ -179,7 +219,7 @@ pub fn tiers() -> Vec<Tier> {
             whisper_file: "ggml-small.bin",
             llm_id: "gemma4-e4b",
             llm_file: "gemma-4-E4B-it-Q4_K_M.gguf",
-            size_mb: 5446,
+            size_mb: 6436,
             min_ram_gb: 10.0,
         },
         Tier {
@@ -203,19 +243,26 @@ pub fn recommended_tier(ram_gb: f64) -> &'static str {
         "balanced"
     } else if ram_gb >= 15.0 {
         "best"
-    } else if ram_gb >= 9.5 {
+    } else if ram_gb >= 10.5 {
         "balanced"
-    } else {
+    } else if ram_gb >= LOW_RAM_GB {
         "fast"
+    } else {
+        "mini"
     }
 }
+
+/// Abaixo disto, só o menor modelo cabe com o sistema aberto.
+pub const LOW_RAM_GB: f64 = 6.3;
 
 /// Procura no catálogo o modelo pelo nome do arquivo.
 pub fn by_file(kind: &str, file: &str) -> Option<ModelInfo> {
     let cat = if kind == "whisper" {
         whisper_catalog()
     } else {
-        llm_catalog()
+        let mut c = llm_catalog();
+        c.extend(vision_catalog());
+        c
     };
     cat.into_iter().find(|m| m.file == file)
 }
@@ -319,8 +366,10 @@ pub fn installed(kind: &str) -> Vec<(String, u64)> {
         .flatten()
         .filter_map(|e| {
             let name = e.file_name().to_string_lossy().into_owned();
-            let md = e.metadata().ok()?;
-            (md.is_file() && name.ends_with(ext)).then_some((name, md.len()))
+            // Segue atalhos: a pasta de modelos pode apontar para outro disco
+            let md = std::fs::metadata(e.path()).ok()?;
+            (md.is_file() && name.ends_with(ext) && !name.starts_with("mmproj"))
+                .then_some((name, md.len()))
         })
         .collect();
     v.sort();
@@ -344,7 +393,7 @@ pub fn safe_file_name(name: &str) -> Result<String> {
 
 pub fn http_client() -> reqwest::Client {
     reqwest::Client::builder()
-        .user_agent(concat!("KERF/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("ClipForge/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(std::time::Duration::from_secs(30))
         .build()
         .expect("cliente http")

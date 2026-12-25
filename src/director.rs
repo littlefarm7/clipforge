@@ -1,13 +1,15 @@
 //! Diretor de edição: a IA "assiste" a fala de cada clipe e escreve uma linha do tempo de
-//! efeitos, como na ideia do HyperFrames (a IA compõe, o motor renderiza). O KERF
-//! renderiza a composição com o ffmpeg:
+//! efeitos, como na ideia do HyperFrames (a IA compõe, o motor renderiza). O motor
+//! KERF renderiza a composição com o ffmpeg:
 //! - `punch`: zoom rápido e efeito sonoro numa palavra forte;
 //! - `text`: um texto de destaque que "salta" na tela (número, nome, frase de impacto);
-//! - `ref`: mostra na tela a coisa citada (pessoa, lugar, produto), com a imagem da Wikipédia.
+//! - `ref`: mostra na tela a coisa citada (pessoa, lugar, produto), com o insert pesquisado (ver `inserts`).
 //!
 //! Sem IA, uma versão automática marca os números e as frases fortes.
 
+use crate::config::Config;
 use crate::llm::{Llm, extract_json};
+use crate::skills::EditingParams;
 use crate::state::Beat;
 use crate::transcribe::{Transcript, tidy};
 use std::path::Path;
@@ -29,7 +31,51 @@ inclua um \"ref\" no momento em que o nome é dito: é o que faz o vídeo parece
 Cada efeito tem \"t\": o segundo exato (do vídeo original) em que a palavra é dita, e \"dur\": \
 quanto tempo fica (punch 0.8, text 1.2 a 1.8, ref 2 a 3). Responda SOMENTE com JSON válido.";
 
-fn prompt(t: &Transcript, start: f64, end: f64) -> String {
+/// Quantos efeitos de cada tipo cabem no trecho.
+struct Caps {
+    punch: usize,
+    text: usize,
+    refs: usize,
+    total: usize,
+    gap: f64,
+}
+
+fn caps(style: Option<&EditingParams>, dur: f64) -> Caps {
+    match style {
+        None => Caps {
+            punch: 7,
+            text: 4,
+            refs: 7,
+            total: 7,
+            gap: 1.5,
+        },
+        Some(s) => {
+            // Teto por minuto da Skill; um clipe curto pode ter pelo menos um, se o tipo é usado
+            let n = |r: f64| {
+                if r <= 0.0 {
+                    0
+                } else {
+                    ((r * dur / 60.0).round() as usize).max(1)
+                }
+            };
+            let refs = if s.inserts.enabled {
+                n(s.inserts.per_min)
+            } else {
+                0
+            };
+            let (punch, text) = (n(s.punch_per_min), n(s.text_per_min));
+            Caps {
+                punch,
+                text,
+                refs,
+                total: punch + text + refs,
+                gap: 1.2,
+            }
+        }
+    }
+}
+
+fn prompt(t: &Transcript, start: f64, end: f64, style: Option<&EditingParams>) -> String {
     let mut lines = String::new();
     for s in t.segments() {
         if s.end > start && s.start < end {
@@ -41,24 +87,46 @@ fn prompt(t: &Transcript, start: f64, end: f64) -> String {
             ));
         }
     }
+    let rules = style
+        .map(|s| {
+            let c = caps(style, end - start);
+            let mode = match s.inserts.mode.as_str() {
+                "both" => "Em cada ref, escolha \"mode\": \"overlay\" (por cima da pessoa) ou \"fullscreen\" (tela cheia, quando a imagem conta mais que o rosto).\n",
+                _ => "",
+            };
+            let insert = if c.refs == 0 {
+                "Este canal NÃO usa inserts: não inclua nenhum \"ref\".\n".to_string()
+            } else {
+                format!("Este canal usa inserts: no máximo {}. Além do nome, \"query\" pode ser uma cena concreta e pesquisável (ex.: \"estádio de futebol lotado\"). Em inglês, se for uma cena genérica.\n{mode}", c.refs)
+            };
+            let extra: String = s.instructions.iter().map(|i| format!("- {i}\n")).collect();
+            format!(
+                "MOLDE DO CANAL (vale mais que as regras gerais):\n{extra}\
+No máximo {} punch e {} text. Isso é teto, não meta: se a cena já funciona com simplicidade (emoção, silêncio, \
+suspense), não coloque nada. Menos efeitos bem colocados valem mais.\n{insert}\n",
+                c.punch, c.text
+            )
+        })
+        .unwrap_or_default();
     format!(
-        "Fala do clipe (cada linha: [início-fim em segundos] texto):\n{lines}\n\
+        "{rules}Fala do clipe (cada linha: [início-fim em segundos] texto):\n{lines}\n\
 Responda neste formato:\n\
 {{\"beats\":[{{\"t\":12.4,\"type\":\"punch\",\"word\":\"...\",\"dur\":0.8}},\
 {{\"t\":15.0,\"type\":\"text\",\"text\":\"...\",\"dur\":1.5}},\
-{{\"t\":18.2,\"type\":\"ref\",\"query\":\"...\",\"dur\":2.5}}]}}"
+{{\"t\":18.2,\"type\":\"ref\",\"query\":\"...\",\"mode\":\"overlay\",\"dur\":2.5}}]}}"
     )
 }
 
-/// Lê a composição devolvida pela IA, descartando efeitos fora do clipe ou colados.
-fn parse(v: &serde_json::Value, start: f64, end: f64) -> Vec<Beat> {
+/// Lê a composição devolvida pela IA, descartando efeitos fora do clipe, colados ou acima
+/// do que o molde permite.
+fn parse(v: &serde_json::Value, start: f64, end: f64, style: Option<&EditingParams>) -> Vec<Beat> {
     let arr = v
         .get("beats")
         .or_else(|| v.get("efeitos"))
         .and_then(|a| a.as_array())
         .cloned()
         .unwrap_or_default();
-    let mut beats: Vec<Beat> = arr
+    let beats: Vec<Beat> = arr
         .iter()
         .filter_map(|b| {
             let t = b.get("t")?.as_f64()?;
@@ -66,19 +134,22 @@ fn parse(v: &serde_json::Value, start: f64, end: f64) -> Vec<Beat> {
             if !(start + 0.3..end - 0.5).contains(&t) {
                 return None;
             }
-            let txt = |k: &str| {
+            let txt = |k: &str, n: usize| {
                 b.get(k)
                     .and_then(|x| x.as_str())
                     .unwrap_or("")
                     .trim()
                     .chars()
-                    .take(40)
+                    .take(n)
                     .collect::<String>()
             };
             let (text, dur) = match kind.as_str() {
-                "punch" => (txt("word"), 0.8),
-                "text" => (txt("text").to_uppercase(), 1.5),
-                "ref" => (txt("query"), 2.5),
+                "punch" => (txt("word", 40), 0.8),
+                "text" => (txt("text", 40).to_uppercase(), 1.5),
+                "ref" => (
+                    txt("query", 80),
+                    style.map(|s| s.inserts.dur).unwrap_or(2.5),
+                ),
                 _ => return None,
             };
             if text.is_empty() {
@@ -89,31 +160,74 @@ fn parse(v: &serde_json::Value, start: f64, end: f64) -> Vec<Beat> {
                 .and_then(|d| d.as_f64())
                 .unwrap_or(dur)
                 .clamp(0.5, 3.5);
+            let mode = match style.map(|s| s.inserts.mode.as_str()) {
+                Some("fullscreen") => "fullscreen".to_string(),
+                Some("both") if txt("mode", 12) == "fullscreen" => "fullscreen".into(),
+                _ => "overlay".into(),
+            };
             Some(Beat {
                 t,
+                mode: if kind == "ref" { mode } else { String::new() },
                 kind,
                 text,
                 dur,
-                image: String::new(),
+                ..Default::default()
             })
         })
         .collect();
+    limit(beats, end - start, style)
+}
+
+/// Aplica os tetos e a distância mínima entre efeitos.
+fn limit(mut beats: Vec<Beat>, dur: f64, style: Option<&EditingParams>) -> Vec<Beat> {
     beats.sort_by(|a, b| a.t.total_cmp(&b.t));
-    // Nunca dois efeitos colados; no máximo 7 por clipe, sendo até 4 textos (texto demais
-    // polui a tela). As imagens de referência têm prioridade.
+    let c = caps(style, dur);
     let mut out: Vec<Beat> = Vec::new();
     for b in beats {
-        let texts = out.iter().filter(|x| x.kind == "text").count();
-        let gap_ok = out.last().is_none_or(|l| b.t - l.t >= 1.5);
-        if gap_ok && out.len() < 7 && (b.kind != "text" || texts < 4) {
+        let n = out.iter().filter(|x| x.kind == b.kind).count();
+        let max = match b.kind.as_str() {
+            "punch" => c.punch,
+            "text" => c.text,
+            _ => c.refs,
+        };
+        if n < max && out.len() < c.total && out.last().is_none_or(|l| b.t - l.t >= c.gap) {
             out.push(b);
         }
     }
     out
 }
 
+/// Confere uma timeline antes de ir para o motor. Vazio = pode renderizar.
+pub fn validate(
+    beats: &[Beat],
+    start: f64,
+    end: f64,
+    style: Option<&EditingParams>,
+) -> Vec<String> {
+    let mut e = Vec::new();
+    let c = caps(style, end - start);
+    for (k, max) in [("punch", c.punch), ("text", c.text), ("ref", c.refs)] {
+        let n = beats.iter().filter(|b| b.kind == k).count();
+        if n > max {
+            e.push(format!("{n} efeitos \"{k}\", o molde permite {max}"));
+        }
+    }
+    for b in beats {
+        if !["punch", "text", "ref"].contains(&b.kind.as_str()) {
+            e.push(format!("efeito desconhecido: {}", b.kind));
+        }
+        if !(start..end).contains(&b.t) || !(0.3..=8.0).contains(&b.dur) {
+            e.push(format!("efeito fora do clipe em {:.1} s", b.t));
+        }
+        if b.image.contains(['/', '\\']) {
+            e.push("insert fora da pasta do projeto".into());
+        }
+    }
+    e
+}
+
 /// Composição automática (sem IA): zoom nas frases fortes e destaque dos números.
-pub fn auto(t: &Transcript, start: f64, end: f64) -> Vec<Beat> {
+pub fn auto(t: &Transcript, start: f64, end: f64, style: Option<&EditingParams>) -> Vec<Beat> {
     let mut out: Vec<Beat> = Vec::new();
     let words: Vec<_> = t
         .words
@@ -143,7 +257,7 @@ pub fn auto(t: &Transcript, start: f64, end: f64) -> Vec<Beat> {
                 kind: "text".into(),
                 text,
                 dur: 1.4,
-                image: String::new(),
+                ..Default::default()
             });
         } else {
             out.push(Beat {
@@ -151,25 +265,39 @@ pub fn auto(t: &Transcript, start: f64, end: f64) -> Vec<Beat> {
                 kind: "punch".into(),
                 text: txt.to_string(),
                 dur: 0.8,
-                image: String::new(),
+                ..Default::default()
             });
         }
-        if out.len() >= 8 {
+        if out.len() >= 8 && style.is_none() {
             break;
         }
     }
-    out
+    match style {
+        Some(_) => limit(out, end - start, style),
+        None => out,
+    }
 }
 
-/// Pede a composição à IA; sem resposta válida, usa a composição automática.
-pub async fn compose(llm: Option<&Llm>, t: &Transcript, start: f64, end: f64) -> Vec<Beat> {
+/// Pede a composição à IA; sem resposta válida, usa a composição automática. Devolve também
+/// quem compôs ("ai" ou "auto"). Num molde, uma timeline vazia da IA é uma escolha válida.
+pub async fn compose(
+    llm: Option<&Llm>,
+    t: &Transcript,
+    start: f64,
+    end: f64,
+    style: Option<&EditingParams>,
+) -> (Vec<Beat>, &'static str) {
     if let Some(llm) = llm {
-        match llm.chat(SYSTEM, &prompt(t, start, end), true).await {
+        match llm.chat(SYSTEM, &prompt(t, start, end, style), true).await {
             Ok(r) => {
                 if let Some(v) = extract_json(&r) {
-                    let beats = parse(&v, start, end);
-                    if !beats.is_empty() {
-                        return beats;
+                    let beats = parse(&v, start, end, style);
+                    let chose_none = style.is_some()
+                        && v.get("beats")
+                            .and_then(|b| b.as_array())
+                            .is_some_and(|a| a.is_empty());
+                    if !beats.is_empty() || chose_none {
+                        return (beats, "ai");
                     }
                 }
                 eprintln!("diretor: resposta sem efeitos aproveitáveis");
@@ -177,108 +305,50 @@ pub async fn compose(llm: Option<&Llm>, t: &Transcript, start: f64, end: f64) ->
             Err(e) => eprintln!("diretor: IA indisponível ({e:#})"),
         }
     }
-    auto(t, start, end)
+    (auto(t, start, end, style), "auto")
 }
 
-/// Baixa a imagem de referência de cada efeito `ref` (Wikipédia em português e, se não
-/// achar, em inglês). Efeitos sem imagem são descartados.
-pub async fn fetch_images(beats: &mut Vec<Beat>, dir: &Path, clip: &str) {
-    let client = crate::models::http_client();
+/// Pesquisa, escolhe e baixa o insert de cada efeito `ref`. Um efeito sem material que sirva
+/// é descartado: melhor nenhum insert do que um errado.
+pub async fn fetch_inserts(
+    beats: &mut Vec<Beat>,
+    llm: Option<&Llm>,
+    cfg: &Config,
+    t: &Transcript,
+    assets: Option<&Path>,
+    dir: &Path,
+    clip: &str,
+) {
+    let (video, free) = cfg
+        .skill
+        .as_ref()
+        .map(|s| (s.inserts.video, s.inserts.free_only))
+        .unwrap_or((true, false));
     for (i, b) in beats.iter_mut().enumerate() {
-        if b.kind != "ref" {
+        if b.kind != "ref" || (!b.image.is_empty() && dir.join(&b.image).is_file()) {
             continue;
         }
-        let file = format!("{clip}_ref{i}.jpg");
-        let path = dir.join(&file);
-        if path.is_file() {
-            b.image = file;
-            continue;
-        }
-        // Duas tentativas por idioma: a Wikimedia às vezes recusa por excesso de pedidos
-        for lang in ["pt", "pt", "en", "en"] {
-            if b.image == file {
-                break;
+        let found = crate::inserts::search(cfg, assets, &b.text, video, free).await;
+        let speech = t.text_between(b.t - 6.0, b.t + 6.0);
+        for k in crate::inserts::choose(llm, &speech, &b.text, &found).await {
+            match crate::inserts::fetch(&found[k], dir, &format!("{clip}_ref{i}")).await {
+                Ok(f) => {
+                    b.image = f;
+                    b.credit = Some(found[k].credit.clone());
+                    break;
+                }
+                Err(e) => eprintln!("diretor: insert recusado ({e:#})"),
             }
-            if let Some(url) = wiki_image(&client, lang, &b.text).await
-                && let Ok(r) = client
-                    .get(&url)
-                    .timeout(std::time::Duration::from_secs(25))
-                    .send()
-                    .await
-                && r.status().is_success()
-                && let Ok(bytes) = r.bytes().await
-                && bytes.len() > 2000
-                && tokio::fs::write(&path, &bytes).await.is_ok()
-            {
-                b.image = file.clone();
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
         }
-    }
-    for b in beats
-        .iter()
-        .filter(|b| b.kind == "ref" && b.image.is_empty())
-    {
-        eprintln!("diretor: sem imagem para \"{}\"", b.text);
+        if b.image.is_empty() {
+            eprintln!(
+                "diretor: nenhum insert serviu para \"{}\" ({} opções)",
+                b.text,
+                found.len()
+            );
+        }
     }
     beats.retain(|b| b.kind != "ref" || !b.image.is_empty());
-}
-
-/// Imagem principal do artigo da Wikipédia mais parecido com `query`.
-async fn wiki_image(client: &reqwest::Client, lang: &str, query: &str) -> Option<String> {
-    let base = format!("https://{lang}.wikipedia.org");
-    let search: serde_json::Value = client
-        .get(format!("{base}/w/api.php"))
-        .query(&[
-            ("action", "query"),
-            ("list", "search"),
-            ("srsearch", query),
-            ("srlimit", "1"),
-            ("format", "json"),
-        ])
-        .timeout(std::time::Duration::from_secs(15))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    let title = search["query"]["search"][0]["title"].as_str()?.to_string();
-    let summary: serde_json::Value = client
-        .get(format!(
-            "{base}/api/rest_v1/page/summary/{}",
-            title.replace(' ', "_")
-        ))
-        .timeout(std::time::Duration::from_secs(15))
-        .send()
-        .await
-        .ok()?
-        .json()
-        .await
-        .ok()?;
-    // Miniatura em tamanho padrão da Wikimedia (500 px: nítida e leve); se não der,
-    // a miniatura original
-    let thumb = summary["thumbnail"]["source"].as_str()?.to_string();
-    let sized = match thumb.rfind("px-") {
-        Some(p) => {
-            let start = thumb[..p].rfind('/').map(|s| s + 1).unwrap_or(p);
-            format!("{}500{}", &thumb[..start], &thumb[p..])
-        }
-        None => thumb.clone(),
-    };
-    for url in [sized, thumb] {
-        if let Ok(r) = client
-            .head(&url)
-            .timeout(std::time::Duration::from_secs(10))
-            .send()
-            .await
-            && r.status().is_success()
-        {
-            return Some(url);
-        }
-    }
-    None
 }
 
 #[cfg(test)]
@@ -295,7 +365,7 @@ mod tests {
             {"t":99.0,"type":"text","text":"fora do clipe"},
             {"t":17.0,"type":"emoji","text":"x"}
         ]});
-        let b = parse(&v, 10.0, 30.0);
+        let b = parse(&v, 10.0, 30.0, None);
         assert_eq!(b.len(), 2);
         assert_eq!(b[1].kind, "ref");
         assert_eq!(b[1].text, "Ronaldo Nazário");
@@ -318,9 +388,38 @@ mod tests {
                 w(9.0, "fim"),
             ],
         };
-        let b = auto(&t, 0.0, 10.0);
+        let b = auto(&t, 0.0, 10.0, None);
         assert_eq!(b[0].kind, "text");
         assert_eq!(b[0].text, "30 MIL");
         assert_eq!(b[1].kind, "punch");
+    }
+
+    #[test]
+    fn o_molde_limita_os_efeitos() {
+        let v = serde_json::json!({"beats":[
+            {"t":12.0,"type":"ref","query":"Praga","mode":"fullscreen"},
+            {"t":15.0,"type":"text","text":"um"},
+            {"t":18.0,"type":"text","text":"dois"},
+            {"t":21.0,"type":"text","text":"tres"}]});
+        let mut p = EditingParams {
+            text_per_min: 4.0,
+            ..Default::default()
+        };
+        p.inserts.enabled = false;
+        let b = parse(&v, 10.0, 40.0, Some(&p));
+        assert_eq!(
+            b.iter().map(|b| b.kind.as_str()).collect::<Vec<_>>(),
+            ["text", "text"]
+        );
+        assert!(validate(&b, 10.0, 40.0, Some(&p)).is_empty());
+        p.inserts.enabled = true;
+        p.inserts.mode = "both".into();
+        let b = parse(&v, 10.0, 40.0, Some(&p));
+        assert_eq!(
+            (b[0].kind.as_str(), b[0].mode.as_str()),
+            ("ref", "fullscreen")
+        );
+        p.inserts.enabled = false;
+        assert_eq!(validate(&b, 10.0, 40.0, Some(&p)).len(), 1);
     }
 }

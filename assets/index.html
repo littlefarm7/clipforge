@@ -3,1138 +3,124 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>KERF</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='1' y='1' width='30' height='30' rx='6' fill='%23FFD43B' stroke='%23111' stroke-width='2'/%3E%3Cpath d='M9 7h4v8l6-8h5l-7 9 7 9h-5l-5-7-1 1v6H9z' fill='%23111'/%3E%3C/svg%3E">
-<style>
-@font-face{font-family:"Space Grotesk";font-weight:300 700;src:url(/fonts/SpaceGrotesk.ttf) format("truetype")}
-@font-face{font-family:"Archivo Black";src:url(/fonts/ArchivoBlack-Regular.ttf) format("truetype")}
-@font-face{font-family:"Anton";src:url(/fonts/Anton-Regular.ttf) format("truetype")}
-@font-face{font-family:"Poppins";font-weight:700;src:url(/fonts/Poppins-Bold.ttf) format("truetype")}
-
-/* ---------- KERF: neo-brutalismo ----------
-   Fundo creme, contornos pretos, sombras sólidas e cores vivas para guiar o olho:
-   amarelo = ação principal, rosa = destaque, azul = informação, verde = pronto. */
-:root{
-  --bg:#FFF6E5;--paper:#FFFFFF;--ink:#111111;--ink2:#3d3d3d;--mute:#6b6658;--soft:#F1E7D3;
-  --y:#FFD43B;--p:#FF6B9D;--b:#4DABF7;--g:#69DB7C;--v:#B197FC;--o:#FFA94D;
-  --line:3px solid var(--ink);--r:12px;--rs:8px;
-  --sh:5px 5px 0 var(--ink);--sh-s:3px 3px 0 var(--ink);--sh-l:8px 8px 0 var(--ink);
-  color-scheme:light;
-}
-*{box-sizing:border-box}
-html,body{margin:0}
-body{min-height:100vh;color:var(--ink);background:var(--bg);font:15.5px/1.5 "Space Grotesk",system-ui,sans-serif;
-  background-image:radial-gradient(#e9dcc2 1.4px,transparent 1.5px);background-size:22px 22px}
-h1,h2,h3,.disp{font-family:"Archivo Black","Arial Black",Impact,sans-serif;font-weight:400;letter-spacing:-.015em;margin:0}
-a{color:var(--ink);text-decoration-thickness:2px;text-underline-offset:3px}
-::selection{background:var(--y)}
-kbd{font:700 12px/1 "Space Grotesk";border:2px solid var(--ink);border-bottom-width:4px;border-radius:6px;padding:2px 6px;background:var(--paper)}
-
-/* botões */
-button,.btn{font:700 14px/1 "Space Grotesk",sans-serif;color:var(--ink);background:var(--paper);border:var(--line);border-radius:var(--rs);
-  padding:11px 16px;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap;text-decoration:none;
-  box-shadow:var(--sh-s);transition:transform .1s,box-shadow .1s,background .15s}
-button:hover,.btn:hover{transform:translate(-2px,-2px);box-shadow:var(--sh)}
-button:active,.btn:active{transform:translate(3px,3px);box-shadow:0 0 0 var(--ink)}
-button.primary,.btn.primary{background:var(--y)}
-button.big{padding:16px 26px;font-size:16px}
-button.small,.btn.small{padding:8px 12px;font-size:13px;box-shadow:2px 2px 0 var(--ink)}
-button.small:hover,.btn.small:hover{box-shadow:4px 4px 0 var(--ink)}
-button.ghost{box-shadow:none;border-color:transparent;background:transparent}
-button.ghost:hover{border-color:var(--ink);background:var(--paper);box-shadow:var(--sh-s)}
-button.danger{color:#c92a2a}
-button:disabled{opacity:.4;pointer-events:none}
-input,select,textarea{font:inherit;color:var(--ink);background:var(--paper);border:var(--line);border-radius:var(--rs);padding:11px 13px;width:100%;outline:none;transition:box-shadow .1s}
-input:focus,select:focus,textarea:focus{box-shadow:var(--sh-s);background:#fffdf7}
-input[type=range]{padding:0;border:none;accent-color:var(--ink);background:transparent}
-input[type=range]:focus{box-shadow:none}
-label.l{display:block;font-size:13px;font-weight:700;margin:16px 0 7px}
-.hint{font-size:13.5px;color:var(--mute);margin-top:6px}
-.muted{color:var(--mute)}
-.ok{color:#2b8a3e;font-weight:700}
-.row{display:flex;gap:10px;align-items:center}
-.wrap{flex-wrap:wrap}
-.grow{flex:1}
-.card{background:var(--paper);border:var(--line);border-radius:var(--r);box-shadow:var(--sh-l);padding:26px;position:relative}
-.tag{display:inline-block;font-size:12px;font-weight:700;border:2px solid var(--ink);border-radius:999px;padding:3px 10px;background:var(--paper)}
-.tag.inv{background:var(--ink);color:#fff}
-.num{display:inline-grid;place-items:center;width:40px;height:40px;border:var(--line);border-radius:50%;background:var(--y);font-family:"Archivo Black";font-size:18px;box-shadow:var(--sh-s)}
-
-/* topo */
-header{position:sticky;top:0;z-index:20;display:flex;align-items:center;gap:10px;padding:12px 24px;background:var(--bg);border-bottom:var(--line)}
-.logo{display:flex;align-items:center;gap:12px;text-decoration:none}
-.logo .mk{font-family:"Archivo Black";font-size:24px;background:var(--y);border:var(--line);border-radius:var(--rs);padding:2px 10px 0;box-shadow:var(--sh-s);transform:rotate(-3deg)}
-.logo small{font-size:12px;line-height:1.2;color:var(--ink2);font-weight:600}
-header .sp{flex:1}
-.chip-ai{background:var(--b);color:var(--ink);padding:7px 12px 7px 7px;font-size:13px;gap:8px;max-width:330px}
-.chip-ai .lbl{background:var(--ink);color:#fff;border-radius:5px;padding:3px 6px;font-size:11px}
-.chip-ai span:last-child{overflow:hidden;text-overflow:ellipsis}
-.chip-status{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;padding:8px 12px;border:var(--line);border-radius:999px;background:var(--paper);cursor:pointer;box-shadow:2px 2px 0 var(--ink)}
-.chip-status .d{width:12px;height:12px;border:2px solid var(--ink);border-radius:50%;background:var(--paper)}
-.chip-status.ok .d{background:var(--g)}
-.chip-status.busy .d{background:var(--y);animation:pulse 1s infinite}
-.chip-status.warn{background:var(--p)}
-@keyframes pulse{50%{transform:scale(1.35)}}
-main{max-width:1180px;margin:0 auto;padding:28px 18px 110px;display:flex;flex-direction:column;gap:34px}
-
-/* números */
-.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
-@media(max-width:820px){.stats{grid-template-columns:1fr 1fr}}
-.stat{border:var(--line);border-radius:var(--r);padding:14px 16px;box-shadow:var(--sh);transition:transform .15s}
-.stat:hover{transform:translateY(-3px) rotate(-.6deg)}
-.stat b{display:block;font-family:"Archivo Black";font-size:30px;line-height:1.05}
-.stat span{font-size:13px;font-weight:600}
-.stat.y{background:var(--y)}.stat.p{background:var(--p)}.stat.b{background:var(--b)}.stat.g{background:var(--g)}
-
-/* boas-vindas */
-.welcome{background:var(--p)}
-.welcome h1{font-size:30px;margin-bottom:8px}
-.reco{margin-top:18px;display:flex;gap:16px;align-items:center;flex-wrap:wrap;border:var(--line);border-radius:var(--r);padding:16px;background:var(--paper)}
-.alts{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px}
-.panel{margin-top:16px;border:var(--line);border-radius:var(--r);padding:16px;background:var(--paper)}
-.tiers{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
-@media(max-width:820px){.tiers{grid-template-columns:1fr}}
-.tier{border:var(--line);border-radius:var(--r);padding:14px;cursor:pointer;background:var(--paper);position:relative;transition:transform .1s,box-shadow .1s;box-shadow:var(--sh-s)}
-.tier:hover{transform:translate(-2px,-2px);box-shadow:var(--sh)}
-.tier.on{background:var(--y)}
-.tier b{font-family:"Archivo Black";font-weight:400}
-.tier .s{font-size:13px;margin-top:4px}
-.tier .z{font-size:12px;color:var(--mute);margin-top:8px}
-.badge-rec{position:absolute;top:-13px;right:10px}
-.steps3{margin:8px 0 0;padding-left:22px;font-size:14px}
-.prep{display:flex;align-items:center;gap:16px}
-.meter{width:66px;height:66px;border:var(--line);border-radius:50%;display:grid;place-items:center;font-family:"Archivo Black";font-size:14px;position:relative;overflow:hidden;flex:none;background:var(--paper)}
-.meter i{position:absolute;left:0;bottom:0;width:100%;background:var(--y);height:0;transition:height .4s}
-.meter span{position:relative}
-
-/* criar */
-.hero{padding:30px}
-.steps{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:18px}
-.steps .s{display:flex;align-items:center;gap:8px;font-weight:700;font-size:13.5px;border:2px solid var(--ink);border-radius:999px;padding:5px 12px 5px 5px;background:var(--paper)}
-.steps .s i{font-style:normal;width:24px;height:24px;border-radius:50%;border:2px solid var(--ink);display:grid;place-items:center;font-size:12px;background:var(--soft)}
-.steps .s.ok{background:var(--g)}
-.steps .s.ok i{background:var(--ink);color:#fff}
-.hero h1{font-size:clamp(30px,5vw,58px);line-height:1.02;max-width:900px}
-.hero h1 u{text-decoration:none;background:var(--y);border:var(--line);border-radius:10px;padding:0 10px;box-shadow:var(--sh-s);display:inline-block;transform:rotate(-1deg);margin-top:6px}
-.hero .sub{margin-top:16px;max-width:720px;font-size:16px}
-.seg{display:inline-flex;border:var(--line);border-radius:var(--rs);margin:22px 0 12px;box-shadow:var(--sh-s);overflow:hidden}
-.seg button{border:none;border-radius:0;box-shadow:none;padding:10px 18px}
-.seg button+button{border-left:var(--line)}
-.seg button.on{background:var(--ink);color:#fff}
-.seg button:hover{transform:none;box-shadow:none}
-.urlbox{display:flex;align-items:stretch;border:var(--line);border-radius:var(--r);box-shadow:var(--sh-l);background:var(--paper);overflow:hidden}
-.urlbox input{border:none;border-radius:0;font-size:18px;padding:18px 20px}
-.urlbox input:focus{box-shadow:none}
-.urlbox button{border:none;border-radius:0;border-left:var(--line);box-shadow:none;padding:0 22px;font-size:15px}
-.urlbox button:hover{transform:none;box-shadow:none;filter:brightness(.96)}
-.urlbox .go{font-size:17px;padding:0 30px;background:var(--y)}
-.drop{border:3px dashed var(--ink);border-radius:var(--r);padding:36px;text-align:center;cursor:pointer;display:block;background:var(--soft);transition:background .15s}
-.drop:hover,.drop.over{background:var(--y)}
-.drop .big{font-family:"Archivo Black";font-size:36px}
-.bar{height:16px;border:var(--line);border-radius:999px;background:var(--paper);overflow:hidden}
-.bar>div{height:100%;width:0;transition:width .4s;background:repeating-linear-gradient(-45deg,var(--y) 0 10px,#ffc107 10px 20px);background-size:28px 28px;animation:stripes 1s linear infinite}
-@keyframes stripes{to{background-position:28px 0}}
-.upbar{margin-top:14px}
-
-/* opções rápidas */
-.opts{display:flex;flex-wrap:wrap;gap:14px;margin-top:24px}
-.opt{border:2px solid var(--ink);border-radius:var(--r);padding:11px 13px;display:flex;flex-direction:column;gap:9px;background:var(--bg)}
-.opt.ai{background:#E7F5FF;min-width:280px;flex:1}
-.opt .t{font-size:12.5px;font-weight:700}
-.chips{display:flex;gap:6px;flex-wrap:wrap}
-.chips button{padding:7px 11px;font-size:13px;box-shadow:none;border-width:2px}
-.chips button:hover{transform:none;box-shadow:2px 2px 0 var(--ink)}
-.chips button.on{background:var(--ink);color:#fff}
-.ar{display:inline-block;border:2px solid currentColor;margin-right:2px;border-radius:2px}
-.stepper{display:flex;align-items:center;border:2px solid var(--ink);border-radius:var(--rs);overflow:hidden;background:var(--paper)}
-.stepper button{border:none;border-radius:0;box-shadow:none;width:38px;height:36px;padding:0;font-size:18px}
-.stepper button:hover{transform:none;box-shadow:none;background:var(--y)}
-.stepper b{min-width:42px;text-align:center;font-family:"Archivo Black";font-size:17px;border-left:2px solid var(--ink);border-right:2px solid var(--ink);line-height:36px}
-.sw{position:relative;width:52px;height:28px;flex:none;border:var(--line);border-radius:999px;background:var(--soft);cursor:pointer;display:inline-block}
-.sw input{opacity:0;width:0;height:0;position:absolute}
-.sw span{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--ink);transition:left .15s}
-.sw i{display:none}
-.sw input:checked~i{display:block;position:absolute;inset:0;border-radius:999px;background:var(--g)}
-.sw input:checked~span{left:26px}
-
-/* estruturas */
-.sect{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-.sect h2{font-size:28px}
-.sect .n{font-weight:700;font-size:14px;border:2px solid var(--ink);border-radius:999px;padding:3px 12px;background:var(--paper)}
-.structs{display:grid;grid-template-columns:repeat(4,1fr);gap:18px;margin-top:16px}
-@media(max-width:980px){.structs{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:520px){.structs{grid-template-columns:1fr}}
-.sc{border:var(--line);border-radius:var(--r);background:var(--paper);cursor:pointer;display:flex;flex-direction:column;text-align:left;padding:0;box-shadow:var(--sh-s);
-  font:inherit;white-space:normal;align-items:stretch;justify-content:flex-start;overflow:hidden;transition:transform .12s,box-shadow .12s}
-.sc:hover{transform:translate(-3px,-3px) rotate(-.4deg);box-shadow:var(--sh)}
-.sc .pv{height:120px;border-bottom:var(--line);display:grid;place-items:center;background:var(--c);position:relative}
-.sc .pv svg{height:100px;width:auto;transition:transform .2s}
-.sc:hover .pv svg{transform:scale(1.07) rotate(2deg)}
-.sc .pick{position:absolute;top:8px;right:8px;background:var(--ink);color:#fff;font-size:11.5px;font-weight:700;border-radius:999px;padding:3px 8px}
-.sc .bd{padding:11px 13px 14px;display:flex;flex-direction:column;gap:5px}
-.sc .nm{font-family:"Archivo Black";font-size:16px}
-.sc .tl{font-size:13px;line-height:1.4;color:var(--ink2)}
-.sc.on{box-shadow:var(--sh-l);transform:translate(-3px,-3px);outline:4px solid var(--ink);outline-offset:-1px}
-.detail{margin-top:20px;display:grid;grid-template-columns:1fr 1.15fr;border:var(--line);border-radius:var(--r);box-shadow:var(--sh-l);background:var(--paper);overflow:hidden}
-@media(max-width:820px){.detail{grid-template-columns:1fr}}
-.detail>div{padding:22px}
-.detail .left{border-right:var(--line);background:var(--c,#fff)}
-@media(max-width:820px){.detail .left{border-right:none;border-bottom:var(--line)}}
-.detail h3{font-size:26px}
-.detail ol{margin:14px 0 0;padding:0;list-style:none;counter-reset:s}
-.detail ol li{counter-increment:s;display:flex;gap:10px;margin:9px 0;font-size:14.5px;font-weight:500}
-.detail ol li:before{content:counter(s);font-family:"Archivo Black";font-size:12px;background:var(--paper);border:2px solid var(--ink);border-radius:50%;width:24px;height:24px;display:grid;place-items:center;flex:none}
-.ctl{display:flex;align-items:center;gap:12px;padding:11px 0;border-bottom:2px dashed var(--soft)}
-.ctl:last-child{border-bottom:none}
-.ctl .lb{flex:1}
-.ctl .lb b{display:block;font-size:14.5px}
-.ctl .lb span{font-size:13px;color:var(--mute)}
-.ctl input[type=text]{max-width:240px}
-.music{border:2px solid var(--ink);border-radius:var(--r);padding:13px;margin-top:12px;background:var(--bg)}
-.music .row{flex-wrap:wrap}
-.music select{flex:1;min-width:180px}
-
-/* projetos */
-.proj{display:flex;flex-direction:column;gap:16px}
-.ph{display:flex;gap:12px;align-items:flex-start;flex-wrap:wrap}
-.pt{font-family:"Archivo Black";font-size:20px;word-break:break-word;line-height:1.15}
-.ps{font-size:13.5px;color:var(--mute);word-break:break-word;margin-top:5px}
-.st{font-size:12.5px;font-weight:700;padding:5px 11px;border:2px solid var(--ink);border-radius:999px;white-space:nowrap;background:var(--paper)}
-.st.done{background:var(--g)}
-.st.error{background:var(--p)}
-.st.running,.st.queued{background:var(--y);animation:wob 1.2s ease-in-out infinite}
-@keyframes wob{50%{transform:rotate(-3deg)}}
-.flow{display:grid;grid-template-columns:repeat(4,1fr);border:2px solid var(--ink);border-radius:var(--r);overflow:hidden}
-.fs{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:700;padding:10px 12px;color:var(--mute);background:var(--paper)}
-.fs+.fs{border-left:2px solid var(--ink)}
-.fs i{font-style:normal;font-family:"Archivo Black";font-size:12px;border:2px solid currentColor;border-radius:50%;width:26px;height:26px;display:grid;place-items:center;flex:none}
-.fs.on{background:var(--y);color:var(--ink)}
-.fs.ok{background:var(--g);color:var(--ink)}
-@media(max-width:680px){.flow{grid-template-columns:1fr 1fr}.fs:nth-child(3){border-left:none;border-top:2px solid var(--ink)}.fs:nth-child(4){border-top:2px solid var(--ink)}}
-.stage{font-size:14px;margin-top:10px}
-.stage .fun{color:var(--mute);margin-left:6px}
-.note,.err{border:2px solid var(--ink);border-radius:var(--r);padding:12px 14px;font-size:14px}
-.note{background:#FFF3BF}
-.err{background:#FFE3E3}
-.err details{margin-top:8px;font-size:12.5px}
-.err pre{white-space:pre-wrap;word-break:break-word;max-height:180px;overflow:auto;margin:6px 0 0}
-.pacts{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.clips{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:20px}
-.clip{border:var(--line);border-radius:var(--r);background:var(--paper);display:flex;flex-direction:column;box-shadow:var(--sh);overflow:hidden;transition:transform .12s,box-shadow .12s;animation:pop .35s ease-out}
-.clip:hover{transform:translate(-3px,-3px);box-shadow:var(--sh-l)}
-.media{position:relative;background:#111;aspect-ratio:9/16;display:flex;align-items:center;justify-content:center;border-bottom:var(--line)}
-.r11 .media{aspect-ratio:1/1}.r45 .media{aspect-ratio:4/5}.r169 .media{aspect-ratio:16/9}
-.media video{width:100%;height:100%;object-fit:contain;background:#111}
-.media .wait{color:#fff;font-size:13.5px;font-weight:700;text-align:center;padding:14px}
-.pill{position:absolute;top:9px;background:var(--y);color:var(--ink);border:2px solid var(--ink);border-radius:999px;padding:2px 8px;font-size:12px;font-weight:700;z-index:2}
-.pill.l{left:9px}.pill.r{right:9px;background:#fff}
-.ci{padding:13px;display:flex;flex-direction:column;gap:7px;flex:1}
-.ci .t{font-weight:700;font-size:15px;line-height:1.3}
-.ci .r{font-size:12.5px;color:var(--mute)}
-.ci .acts{display:flex;gap:7px;margin-top:auto;padding-top:8px}
-.ci .acts>*{flex:1}
-.mini{height:12px;border:2px solid #fff;border-radius:999px;width:72%;margin:10px auto 0;overflow:hidden}
-.mini>div{height:100%;background:var(--y)}
-.empty{text-align:center;padding:44px 16px;background:var(--paper)}
-.empty .big{font-family:"Archivo Black";font-size:46px}
-
-/* janelas */
-.mbg{position:fixed;inset:0;z-index:40;background:rgba(17,17,17,.45);display:none;align-items:flex-start;justify-content:center;overflow:auto;padding:34px 14px}
-.mbg.on{display:flex}
-.modal{width:min(900px,100%);background:var(--paper);border:var(--line);border-radius:var(--r);box-shadow:10px 10px 0 var(--ink);animation:pop .16s ease-out;overflow:hidden}
-@keyframes pop{from{transform:translateY(10px) scale(.98);opacity:0}}
-.mh{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:var(--line);background:var(--y)}
-.mh h2{flex:1;font-size:22px}
-.mbody{padding:4px 22px 22px}
-.sec{padding:20px 0;border-bottom:2px dashed var(--soft)}
-.sec:last-child{border-bottom:none}
-.sec h3{font-size:18px;margin-bottom:4px}
-.modes{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:12px}
-@media(max-width:900px){.modes{grid-template-columns:1fr 1fr}}@media(max-width:520px){.modes{grid-template-columns:1fr}}
-.mode{border:var(--line);border-radius:var(--r);padding:12px;cursor:pointer;background:var(--paper);box-shadow:var(--sh-s);transition:transform .1s}
-.mode:hover{transform:translate(-2px,-2px)}
-.mode.on{background:var(--b)}
-.mode b{display:block;font-size:14.5px}
-.mode span{font-size:13px}
-.aim{display:flex;gap:12px;align-items:center;padding:11px 13px;border:2px solid var(--ink);border-radius:var(--r);margin-bottom:8px;background:var(--paper)}
-.aim.on{background:var(--b);box-shadow:var(--sh-s)}
-.aim b{font-size:14.5px}
-.styles{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:12px}
-@media(max-width:700px){.styles{grid-template-columns:1fr 1fr}}
-.sty{border:var(--line);border-radius:var(--r);cursor:pointer;background:#111;overflow:hidden;box-shadow:var(--sh-s)}
-.sty.on{outline:4px solid var(--y);outline-offset:2px}
-.sty .pv{height:88px;display:grid;place-items:center;background:#1f1f1f;font-size:20px;text-align:center;padding:6px;text-shadow:0 2px 0 #000,0 0 3px #000}
-.sty .nm{padding:6px 9px;font-size:13px;font-weight:700;background:var(--paper);color:var(--ink);border-top:var(--line)}
-details.adv summary{cursor:pointer;padding:16px 0;font-weight:700;font-size:14px;list-style:none}
-details.adv summary:before{content:"＋ ";}
-details.adv[open] summary:before{content:"－ ";}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
-@media(max-width:600px){.grid2{grid-template-columns:1fr}}
-.model{display:flex;gap:12px;align-items:center;padding:9px 0;border-bottom:2px dashed var(--soft);font-size:14px}
-.model:last-child{border-bottom:none}
-.sys{font-size:13px;display:grid;grid-template-columns:150px 1fr;gap:6px 12px;word-break:break-all}
-.sys div:nth-child(odd){font-weight:700}
-.editbox{display:grid;grid-template-columns:240px 1fr;gap:20px;padding:20px}
-@media(max-width:640px){.editbox{grid-template-columns:1fr}}
-.editbox video{width:100%;background:#000;max-height:430px;border:var(--line);border-radius:var(--rs)}
-.nudge{display:flex;gap:5px;margin-top:7px}
-.nudge button{padding:5px 8px;font-size:12px;box-shadow:none;border-width:2px}
-.textbox{font-size:13.5px;border:2px solid var(--ink);border-radius:var(--rs);padding:10px;max-height:150px;overflow:auto;background:var(--bg)}
-.items{border:2px solid var(--ink);border-radius:var(--rs);background:var(--bg);padding:6px 10px;font-size:13.5px}
-.items div{padding:5px 0;border-bottom:2px dashed var(--soft)}
-.items div:last-child{border-bottom:none}
-.mf{display:flex;gap:12px;justify-content:flex-end;padding:14px 18px;border-top:var(--line);background:var(--bg)}
-.toast{position:fixed;bottom:26px;left:50%;transform:translateX(-50%) translateY(30px);opacity:0;pointer-events:none;background:var(--ink);color:#fff;border:var(--line);border-radius:var(--r);
-  padding:13px 20px;z-index:60;max-width:90vw;box-shadow:5px 5px 0 var(--y);transition:.2s;font-weight:700;font-size:14.5px}
-.toast.on{opacity:1;transform:translateX(-50%)}
-#confetti{position:fixed;inset:0;pointer-events:none;z-index:70;overflow:hidden;display:none}
-#confetti.on{display:block}
-#confetti i{position:absolute;top:-20px;border:2px solid #111;animation:fall 2.3s cubic-bezier(.3,.6,.4,1) forwards}
-@keyframes fall{to{top:105vh;transform:rotate(720deg) translateX(40px)}}
-@media (prefers-reduced-motion: reduce){*{animation:none!important;transition:none!important}}
-@media(max-width:600px){
-  body{overflow-x:hidden}
-  header{padding:10px 12px;gap:6px}
-  .logo small,.hide-sm{display:none}
-  .chip-ai{max-width:150px}
-  .chip-status{padding:6px 9px;font-size:11.5px}
-  main{padding:18px 14px 80px;gap:26px}
-  .card{padding:18px;box-shadow:var(--sh)}
-  .seg{display:flex;width:100%}.seg button{flex:1;padding:10px 8px}
-  .urlbox{flex-direction:column}
-  .urlbox button,.urlbox .go{border-left:none;border-top:var(--line);padding:14px}
-  .opt{width:100%}
-  .reco button{width:100%}
-  .sect h2{font-size:22px}
-}
-</style>
+<title>ClipForge</title>
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/app.css">
 </head>
 <body>
-<header>
-  <a class="logo" href="#" onclick="window.scrollTo({top:0,behavior:'smooth'});return false"><span class="mk">KERF</span><small>cortes virais,<br>direto do seu PC</small></a>
-  <div class="sp"></div>
-  <button class="chip-ai" onclick="openSettings('sec-ai')" title="Inteligência artificial em uso"><span class="lbl">IA</span><span id="ai-chip-t">…</span></button>
-  <div class="chip-status" id="status" onclick="openSettings()"><span class="d"></span><span id="status-t">Carregando…</span></div>
-  <button class="small" onclick="openSettings()" title="Ajustes">⚙<span class="hide-sm"> Ajustes</span></button>
-  <button class="small" onclick="quit()" title="Fechar o KERF">⏻</button>
-</header>
-<div id="confetti"></div>
-
-<main>
-  <!-- Boas-vindas: só na primeira vez -->
-  <section class="card welcome" id="welcome" style="display:none">
-    <span class="tag inv">Primeiro passo</span>
-    <h1 style="margin-top:12px">Vamos preparar o KERF</h1>
-    <div class="sub">O KERF precisa da inteligência que assiste aos seus vídeos e escolhe os melhores momentos. É só um clique.</div>
-    <div class="reco">
-      <div class="grow"><b id="reco-title">Analisando o seu computador…</b><div class="hint" id="reco-sub" style="margin:2px 0 0"></div></div>
-      <button class="primary big" onclick="setupLocal()">Preparar o KERF</button>
-    </div>
-    <div class="alts">
-      <button class="small" onclick="togglePanel('p-tiers')">Outra qualidade</button>
-      <button class="small" onclick="togglePanel('p-online')">Usar pela internet</button>
-      <button class="small" onclick="setupNone()">Sem inteligência artificial</button>
-    </div>
-    <div class="panel" id="p-tiers" style="display:none"><div class="tiers" id="tiers-welcome"></div></div>
-    <div class="panel" id="p-online" style="display:none">
-      <b>Serviço gratuito Groq</b>
-      <ol class="steps3">
-        <li>Abra <a href="https://console.groq.com/keys" target="_blank">console.groq.com/keys</a> e entre com sua conta Google.</li>
-        <li>Clique em <b>Create API Key</b> e copie o código.</li>
-        <li>Cole abaixo:</li>
-      </ol>
-      <div class="row" style="margin-top:10px"><input id="groq-key" type="password" placeholder="Código (começa com gsk_)"><button class="primary" onclick="setupOnline()">Usar</button></div>
-    </div>
-  </section>
-
-  <!-- Preparando (downloads da primeira vez) -->
-  <section class="card" id="preparing" style="display:none">
-    <div class="prep">
-      <div class="meter"><i id="prep-fill"></i><span id="prep-pct">0%</span></div>
-      <div class="grow"><b class="disp" id="prep-title">Preparando o KERF…</b><div class="hint" id="prep-sub" style="margin:2px 0 0"></div></div>
-    </div>
-  </section>
-
-  <!-- Painel: números que motivam -->
-  <section class="stats">
-    <div class="stat y"><b id="st-clips">0</b><span>clipes criados</span></div>
-    <div class="stat p"><b id="st-time">0 min</b><span>de edição que você não precisou fazer</span></div>
-    <div class="stat b"><b id="st-sec">0 min</b><span>de conteúdo pronto para postar</span></div>
-    <div class="stat g"><b id="st-videos">0</b><span>vídeos cortados</span></div>
-  </section>
-
-  <!-- Criar -->
-  <section class="card hero">
-    <div class="steps"><div class="s"><i>1</i>Cole o vídeo</div><div class="s"><i>2</i>Escolha o estilo</div><div class="s"><i>3</i>Cortar</div></div>
-    <h1>Vídeo longo entra.<br><u>Clipes que prendem</u> saem.</h1>
-    <div class="sub">Cole o link de um vídeo do YouTube, Instagram, TikTok, Twitch… ou envie um arquivo. Dica: aperte <kbd>Ctrl</kbd>+<kbd>V</kbd> em qualquer lugar.</div>
-    <div class="seg"><button class="on" id="tab-link" onclick="srcTab('link')">Link</button><button id="tab-file" onclick="srcTab('file')">Arquivo</button></div>
-    <div id="src-link">
-      <div class="urlbox"><input id="url" placeholder="https://youtube.com/watch?v=…" oninput="renderStats()" onkeydown="if(event.key==='Enter')submitUrl()"><button class="paste" onclick="pasteLink()" title="Colar">Colar</button><button class="primary go" id="go" onclick="submitUrl()">Cortar ✂</button></div>
-    </div>
-    <div id="src-file" style="display:none">
-      <label class="drop" id="drop" for="file"><div class="big">↓</div><b>Arraste o vídeo para cá</b><div class="hint">ou clique para escolher no computador</div></label>
-      <input type="file" id="file" accept="video/*,audio/*" style="display:none" onchange="upload(this.files[0])">
-    </div>
-    <div class="bar upbar" id="upbar" style="display:none"><div></div></div>
-    <div class="opts">
-      <div class="opt"><div class="t" id="q-count-t">Quantos clipes</div><div class="stepper"><button onclick="bump(-1)">−</button><b id="q-count">6</b><button onclick="bump(1)">+</button></div></div>
-      <div class="opt" id="o-dur"><div class="t">Duração</div><div class="chips" id="q-dur"></div></div>
-      <div class="opt"><div class="t">Formato</div><div class="chips" id="q-aspect"></div></div>
-      <div class="opt ai"><div class="t">Inteligência artificial</div><select id="q-ai" onchange="useModel(this.value)"></select><div class="hint" id="q-ai-h" style="margin:0"></div></div>
-      <div class="opt" id="o-crop"><div class="t">Enquadramento</div><div class="chips" id="q-crop"></div></div>
-      <div class="opt"><div class="t">Edição dinâmica (IA)</div><label class="row" style="gap:10px"><span class="sw"><input type="checkbox" id="q-dir" onchange="quickSet({director:this.checked})"><i></i><span></span></span><span style="font-size:12.5px;font-weight:600">Zooms, textos e imagens do que é citado</span></label></div>
-      <div class="opt"><div class="t">Título-gancho</div><label class="row" style="gap:10px"><span class="sw"><input type="checkbox" id="q-hook" onchange="quickSet({hook_title:this.checked})"><i></i><span></span></span><span style="font-size:12.5px;font-weight:600">No topo, nos primeiros 3–5 s</span></label></div>
-      <div class="opt" id="o-subs"><div class="t">Legendas</div><label class="row" style="gap:10px"><span class="sw"><input type="checkbox" id="q-subs" onchange="quickSet({subtitles:this.checked})"><i></i><span></span></span><span id="q-subs-t" style="font-size:12px;font-weight:700;text-transform:uppercase">Ligadas</span></label></div>
-    </div>
-  </section>
-
-  <!-- Estruturas -->
-  <section>
-    <div class="sect"><span class="num">2</span><h2 class="grow">Escolha o estilo da edição</h2></div>
-    <div class="hint" style="margin-top:6px">Modelos inspirados em canais de cortes profissionais. Vale para os próximos vídeos; dá para trocar em cada clipe depois.</div>
-    <div class="structs" id="structs"></div>
-    <div class="detail" id="detail"></div>
-  </section>
-
-  <section>
-    <div class="sect"><span class="num">3</span><h2 class="grow">Seus clipes</h2><span class="n" id="count"></span></div>
-    <div id="projects" style="display:flex;flex-direction:column;gap:22px;margin-top:14px"></div>
-  </section>
-</main>
-
-<!-- Ajustes -->
-<div class="mbg" id="settings" onclick="if(event.target===this)closeSettings()">
-  <div class="modal">
-    <div class="mh"><h2>Ajustes</h2><span class="hide-sm" style="font-size:11px;text-transform:uppercase">Salvo automaticamente</span><button class="small" onclick="closeSettings()">✕</button></div>
-    <div class="mbody">
-      <div class="sec" id="sec-ai">
-        <h3>Inteligência artificial</h3>
-        <div class="hint" style="margin:0">É ela que assiste ao vídeo e escolhe os melhores momentos.</div>
-        <div class="modes" id="modes">
-          <div class="mode" data-v="local"><b>No meu computador</b><span>Grátis e funciona sem internet</span></div>
-          <div class="mode" data-v="opencode"><b>Grátis na nuvem</b><span>Sem chave e sem conta; troca sozinho de modelo quando um bate o limite</span></div>
-          <div class="mode" data-v="online"><b>Groq / outra API</b><span>Com a sua chave</span></div>
-          <div class="mode" data-v="none"><b>Sem IA</b><span>Mais rápido, cortes mais simples</span></div>
-        </div>
-        <div id="m-local" style="margin-top:16px">
-          <label class="l" style="margin-top:0">Qualidade (escolhe as duas IAs de uma vez)</label>
-          <div class="tiers" id="tiers-settings"></div><div class="hint" id="tier-hint"></div>
-          <label class="l">IA que escolhe os cortes</label>
-          <div id="ai-models"></div>
-          <label class="l">IA que transcreve o áudio</label>
-          <select id="s-whisper" onchange="useWhisper(this.value)"></select>
-        </div>
-        <div id="m-opencode" style="margin-top:14px">
-          <div class="hint" style="margin:0 0 8px">Funciona sem chave e sem conta, pelo <a href="https://pollinations.ai" target="_blank">Pollinations</a> (IA aberta e grátis). Se tiver uma chave do <a href="https://opencode.ai/zen" target="_blank">OpenCode Zen</a>, os modelos dele entram na lista. Quando um modelo bate o limite, o KERF passa o mesmo pedido, com todo o contexto, para o próximo; se todos acabarem, usa a IA do computador (se houver) ou a escolha automática.</div>
-          <div class="row"><input id="s-oc-key" type="password" placeholder="Chave do OpenCode (opcional)"><button onclick="saveOpencode()">Salvar</button></div>
-          <label class="l">Modelos do OpenCode, em ordem de preferência (opcional)</label>
-          <input id="s-oc-models" placeholder="Vazio = todos os gratuitos do OpenCode, automático (ex.: big-pickle)" onchange="setCfg({opencode_models:this.value})">
-        </div>
-        <div id="m-online" style="margin-top:14px">
-          <div class="hint" style="margin:0 0 8px">Código do serviço gratuito Groq (<a href="https://console.groq.com/keys" target="_blank">pegue o seu aqui</a>):</div>
-          <div class="row"><input id="s-groq" type="password" placeholder="gsk_..."><button onclick="saveOnline()">Salvar</button></div>
-        </div>
-      </div>
-
-      <div class="sec">
-        <h3>Legendas do estilo Clássico</h3>
-        <div class="hint" style="margin:0">As outras estruturas têm legendas próprias.</div>
-        <div class="styles" id="styles"></div>
-        <div class="grid2">
-          <div><label class="l">Posição</label><div class="chips" id="s-pos"></div></div>
-          <div><label class="l">Tamanho</label><div class="chips" id="s-size"></div></div>
-        </div>
-      </div>
-
-      <div class="sec">
-        <h3>Marca d'água (opcional)</h3>
-        <div class="grid2">
-          <div><label class="l">@ do seu perfil</label><input id="s-wm" placeholder="@seuperfil" maxlength="41" onchange="setCfg({watermark:this.value.trim()})"></div>
-          <div><label class="l">Posição</label><div class="chips" id="s-wm-pos"></div></div>
-        </div>
-        <div class="hint">Aparece semitransparente em todos os clipes. Deixe em branco para não usar.</div>
-      </div>
-
-      <div class="sec">
-        <h3>Músicas de fundo</h3>
-        <div class="hint" style="margin:0">Suas músicas ficam aqui e podem ser escolhidas em cada estrutura. Use músicas que você tem direito de usar.</div>
-        <div id="music-lib" style="margin-top:10px"></div>
-        <div class="row" style="margin-top:10px"><button class="small" onclick="$('#music-file').click()">＋ Enviar música</button><span class="hint" style="margin:0">MP3, M4A, WAV, OGG, OPUS ou FLAC</span></div>
-      </div>
-
-      <div class="sec">
-        <h3>Vídeo</h3>
-        <div class="grid2">
-          <div><label class="l">Idioma falado no vídeo</label>
-            <select id="s-lang" onchange="setCfg({language:this.value})">
-              <option value="auto">Descobrir sozinho</option><option value="pt">Português</option><option value="en">Inglês</option>
-              <option value="es">Espanhol</option><option value="fr">Francês</option><option value="de">Alemão</option><option value="it">Italiano</option>
-              <option value="ja">Japonês</option><option value="ko">Coreano</option><option value="zh">Chinês</option><option value="ru">Russo</option>
-            </select></div>
-          <div><label class="l">Qualidade dos clipes</label><div class="chips" id="s-quality"></div></div>
-        </div>
-        <label class="l">O que priorizar nos cortes (opcional)</label>
-        <input id="s-extra" placeholder="Ex.: momentos engraçados, dicas práticas, histórias pessoais" onchange="setCfg({extra_prompt:this.value})">
-      </div>
-
-      <details class="adv" id="adv">
-        <summary>Opções avançadas (para quem entende de tecnologia)</summary>
-        <div class="hint" style="margin-top:0">O KERF ajusta tudo isto sozinho. Só altere se souber o que está fazendo.</div>
-        <div class="grid2">
-          <div><label class="l">Serviço online de IA (endereço)</label><input id="a-llm-base" onchange="setCfg({llm_api_base:this.value})"></div>
-          <div><label class="l">Modelo de IA online</label><input id="a-llm-model" onchange="setCfg({llm_api_model:this.value})"></div>
-          <div><label class="l">Chave da IA online</label><input id="a-llm-key" type="password" onchange="setCfg({llm_api_key:this.value})"></div>
-          <div><label class="l">Transcrição</label><select id="a-stt" onchange="setCfg({stt_provider:this.value})"><option value="local">No computador</option><option value="api">Pela internet</option></select></div>
-          <div><label class="l">Serviço de transcrição (endereço)</label><input id="a-stt-base" onchange="setCfg({stt_api_base:this.value})"></div>
-          <div><label class="l">Modelo de transcrição online</label><input id="a-stt-model" onchange="setCfg({stt_api_model:this.value})"></div>
-          <div><label class="l">Chave da transcrição online</label><input id="a-stt-key" type="password" onchange="setCfg({stt_api_key:this.value})"></div>
-          <div><label class="l">Memória de contexto da IA local</label><select id="a-ctx" onchange="setCfg({llm_ctx:Number(this.value)})"><option value="0">Automático</option><option value="4096">4096</option><option value="8192">8192</option><option value="16384">16384</option><option value="32768">32768</option></select></div>
-          <div><label class="l">Núcleos da CPU (0 = automático)</label><input id="a-threads" type="number" min="0" max="64" onchange="setCfg({threads:Number(this.value)})"></div>
-          <div><label class="l">Duração mínima / máxima (segundos)</label><div class="row"><input id="a-min" type="number" onchange="setCfg({min_len:Number(this.value)})"><input id="a-max" type="number" onchange="setCfg({max_len:Number(this.value)})"></div></div>
-          <div><label class="l">Argumentos extras do yt-dlp</label><input id="a-ytdlp" placeholder="--cookies-from-browser firefox" onchange="setCfg({ytdlp_args:this.value})"></div>
-        </div>
-        <div class="row wrap" style="margin-top:14px">
-          <button class="small" onclick="testLlm()">Testar a IA</button>
-          <button class="small" onclick="updateYtdlp()">Atualizar o baixador</button>
-          <span class="hint" id="adv-out" style="margin:0"></span>
-        </div>
-        <label class="l">Arquivos de inteligência artificial no computador</label>
-        <div id="a-models"></div>
-        <div class="row" style="margin-top:10px">
-          <select id="custom-kind" style="width:170px"><option value="llm">IA (.gguf)</option><option value="whisper">Transcrição (.bin)</option></select>
-          <input id="custom-url" placeholder="Link direto de um modelo (Hugging Face)">
-          <button class="small" onclick="customDownload()">Baixar</button>
-        </div>
-        <label class="l">Sistema</label>
-        <div class="sys" id="sysinfo"></div>
-      </details>
-    </div>
+<div class="app">
+<aside class="side" id="side">
+  <a class="brand" href="#/" aria-label="ClipForge, início">
+    <svg viewBox="0 0 160 100" aria-hidden="true"><path d="M4 6 74 50 4 94z" fill="#f2141f"/><path d="M66 6h90L104 98H72l33-58H82z" fill="#f2141f"/></svg>
+    <b>ClipForge</b><span>Intelligence for Clips</span>
+  </a>
+  <nav class="nav" id="nav" aria-label="Principal"></nav>
+  <div class="aibox">
+    <label for="ai-mode">Modo de IA</label>
+    <select id="ai-mode" onchange="useMode(this.value)"></select>
+    <div class="st" id="ai-st"><span class="dot"></span><span>…</span></div>
   </div>
-</div>
+  <div class="ver"><span id="ver">ClipForge</span><button class="small ghost" onclick="quit()">Sair</button></div>
+</aside>
+<div class="main">
+  <div class="top"><button class="small burger" onclick="$('#side').classList.toggle('open')" aria-label="Menu">☰</button><div class="where grow" id="where"></div>
+    <div class="row" id="live" style="font-size:13.5px"></div></div>
+
+  <div class="view" id="v-page"></div>
+
+  <!-- Corte rápido: o fluxo do motor KERF, sem canal -->
+  <div class="view" id="v-quick" hidden>
+    <section class="card" id="welcome" style="display:none">
+      <h2 style="font-size:22px">Prepare o ClipForge</h2>
+      <p class="sub">Ele precisa da inteligência que ouve os vídeos e escolhe os melhores momentos. É só um clique.</p>
+      <div class="row wrap mt"><div class="grow"><b id="reco-title">Analisando o seu computador…</b><div class="hint" id="reco-sub" style="margin:2px 0 0"></div></div>
+        <button class="primary big" onclick="setupLocal()">Preparar o ClipForge</button></div>
+      <div class="row wrap mt"><button class="small" onclick="togglePanel('p-tiers')">Outra qualidade</button><button class="small" onclick="location.hash='#/modelos'">Usar Claude, OpenCode Go ou outra IA</button><button class="small" onclick="setupNone()">Sem inteligência artificial</button></div>
+      <div id="p-tiers" class="mt" style="display:none"><div class="tiers" id="tiers-welcome"></div></div>
+      <div id="p-online" style="display:none"></div>
+    </section>
+    <section class="card" id="preparing" style="display:none"><b id="prep-title"></b><div class="bar mt"><div id="prep-fill"></div></div><div class="hint"><span id="prep-pct"></span> <span id="prep-sub"></span></div></section>
+    <section class="card hero">
+      <h1>Corte rápido</h1>
+      <p class="sub">Um vídeo longo vira clipes prontos, com um estilo pronto e sem canal. Cole um link ou envie um arquivo.</p>
+      <div class="seg"><button class="on" id="tab-link" onclick="srcTab('link')">Link</button><button id="tab-file" onclick="srcTab('file')">Arquivo</button></div>
+      <div id="src-link"><div class="urlbox"><input id="url" aria-label="Link do vídeo" placeholder="https://youtube.com/watch?v=…" onkeydown="if(event.key==='Enter')submitUrl()"><button onclick="pasteLink()">Colar</button><button class="primary" id="go" onclick="submitUrl()">Cortar vídeo</button></div></div>
+      <div id="src-file" style="display:none"><label class="drop" id="drop" for="file"><b>Arraste o vídeo para cá</b><div class="hint">ou clique para escolher no computador</div></label><input type="file" id="file" accept="video/*,audio/*" style="display:none" onchange="upload(this.files[0])"></div>
+      <div class="bar upbar" id="upbar" style="display:none"><div></div></div>
+      <div class="opts">
+        <div class="opt"><div class="t" id="q-count-t">Quantos clipes</div><div class="stepper"><button onclick="bump(-1)" aria-label="Menos">−</button><b id="q-count">6</b><button onclick="bump(1)" aria-label="Mais">+</button></div></div>
+        <div class="opt" id="o-dur"><div class="t">Duração</div><div class="chips" id="q-dur"></div></div>
+        <div class="opt"><div class="t">Formato</div><div class="chips" id="q-aspect"></div></div>
+        <div class="opt" id="o-crop"><div class="t">Enquadramento</div><div class="chips" id="q-crop"></div></div>
+        <div class="opt"><div class="t">Edição dinâmica</div><label class="row"><span class="sw"><input type="checkbox" id="q-dir" onchange="quickSet({director:this.checked})"><span></span></span><span class="hint" style="margin:0">Zooms, textos e inserts</span></label></div>
+        <div class="opt"><div class="t">Título-gancho</div><label class="row"><span class="sw"><input type="checkbox" id="q-hook" onchange="quickSet({hook_title:this.checked})"><span></span></span><span class="hint" style="margin:0">No topo, por 3 a 5 s</span></label></div>
+        <div class="opt" id="o-subs"><div class="t">Legendas</div><label class="row"><span class="sw"><input type="checkbox" id="q-subs" onchange="quickSet({subtitles:this.checked})"><span></span></span><span id="q-subs-t" class="hint" style="margin:0"></span></label></div>
+      </div>
+    </section>
+    <section><h2>Estilo da edição</h2><div class="structs" id="structs"></div><div class="detail" id="detail"></div></section>
+    <section><div class="row"><h2 class="grow">Seus vídeos</h2><span class="tag" id="count"></span></div><div id="projects" class="mt" style="display:flex;flex-direction:column;gap:18px"></div></section>
+  </div>
+
+  <!-- Configurações -->
+  <div class="view" id="v-config" hidden>
+    <div class="title"><div><h1>Configurações</h1><p class="hint">Tudo é salvo automaticamente.</p></div></div>
+    <section class="card"><h3>Assistente</h3>
+      <label class="l" for="s-perm">Quando o assistente quiser agir</label>
+      <select id="s-perm" onchange="setCfg({agent_permission:this.value})"><option value="ask">Pedir autorização antes de cada ação</option><option value="auto">Agir sozinho; pedir só para baixar vídeos e trocar Skills</option></select></section>
+    <section class="card"><h3>Fontes de inserts</h3>
+      <p class="hint">Wikipédia, Wikimedia Commons, Openverse e a pasta <b>assets</b> do canal já funcionam sem chave. As outras usam a sua chave da API oficial. Imagens encontradas na internet podem ter dono: o clipe mostra a origem e a licença para você conferir antes de publicar.</p>
+      <div class="grid2" id="keys"></div></section>
+    <section class="card"><h3>Legendas do estilo Clássico</h3><p class="hint">Os outros estilos e as Skills de canal têm legendas próprias.</p>
+      <div class="styles" id="styles"></div><div class="grid2"><div><label class="l">Posição</label><div class="chips" id="s-pos"></div></div><div><label class="l">Tamanho</label><div class="chips" id="s-size"></div></div></div></section>
+    <section class="card"><h3>Marca d'água</h3><p class="hint">Vale para o corte rápido. Cada canal pode ter a sua, na identidade.</p>
+      <div class="grid2"><div><label class="l" for="s-wm">@ do seu perfil</label><input id="s-wm" placeholder="@seuperfil" maxlength="41" onchange="setCfg({watermark:this.value.trim()})"></div><div><label class="l">Posição</label><div class="chips" id="s-wm-pos"></div></div></div></section>
+    <section class="card"><h3>Músicas de fundo</h3><p class="hint">Use músicas que você tem direito de usar.</p><div id="music-lib" class="mt"></div>
+      <div class="row mt"><button class="small" onclick="$('#music-file').click()">Enviar música</button><span class="hint" style="margin:0">MP3, M4A, WAV, OGG, OPUS ou FLAC</span></div></section>
+    <section class="card"><h3>Vídeo</h3><div class="grid2">
+      <div><label class="l" for="s-lang">Idioma falado</label><select id="s-lang" onchange="setCfg({language:this.value})"><option value="auto">Descobrir sozinho</option><option value="pt">Português</option><option value="en">Inglês</option><option value="es">Espanhol</option><option value="fr">Francês</option><option value="de">Alemão</option><option value="it">Italiano</option><option value="ja">Japonês</option><option value="ko">Coreano</option><option value="zh">Chinês</option><option value="ru">Russo</option></select></div>
+      <div><label class="l">Qualidade dos clipes</label><div class="chips" id="s-quality"></div></div></div>
+      <label class="l" for="s-extra">O que priorizar no corte rápido (opcional)</label><input id="s-extra" placeholder="Ex.: momentos engraçados, histórias pessoais" onchange="setCfg({extra_prompt:this.value})"></section>
+    <section class="card"><details class="adv"><summary>Opções avançadas</summary><div class="grid2">
+      <div><label class="l">Transcrição</label><select id="a-stt" onchange="setCfg({stt_provider:this.value})"><option value="local">No computador</option><option value="api">Pela internet</option></select></div>
+      <div><label class="l">Serviço de transcrição (endereço)</label><input id="a-stt-base" onchange="setCfg({stt_api_base:this.value})"></div>
+      <div><label class="l">Modelo de transcrição online</label><input id="a-stt-model" onchange="setCfg({stt_api_model:this.value})"></div>
+      <div><label class="l">Chave da transcrição online</label><input id="a-stt-key" type="password" onchange="setCfg({stt_api_key:this.value})"></div>
+      <div><label class="l">Contexto da IA local</label><select id="a-ctx" onchange="setCfg({llm_ctx:Number(this.value)})"><option value="0">Automático</option><option value="4096">4096</option><option value="8192">8192</option><option value="16384">16384</option><option value="32768">32768</option></select></div>
+      <div><label class="l">Núcleos da CPU (0 = automático)</label><input id="a-threads" type="number" min="0" max="64" onchange="setCfg({threads:Number(this.value)})"></div>
+      <div><label class="l">Duração mínima e máxima (s)</label><div class="row"><input id="a-min" type="number" onchange="setCfg({min_len:Number(this.value)})"><input id="a-max" type="number" onchange="setCfg({max_len:Number(this.value)})"></div></div>
+      <div><label class="l">Argumentos extras do yt-dlp</label><input id="a-ytdlp" placeholder="--cookies-from-browser firefox" onchange="setCfg({ytdlp_args:this.value})"></div></div>
+      <label class="l">Sistema</label><div class="sys" id="sysinfo"></div></details></section>
+  </div>
+</div></div>
 
 <!-- Ajustar clipe -->
 <div class="mbg" id="editor" onclick="if(event.target===this)closeEditor()">
-  <div class="modal" style="width:min(800px,100%)">
-    <div class="mh"><h2>Ajustar clipe</h2><button class="small" onclick="closeEditor()">✕</button></div>
+  <div class="modal" role="dialog" aria-labelledby="ed-h">
+    <div class="mh"><h2 id="ed-h">Ajustar clipe</h2><button class="small" onclick="closeEditor()">Fechar</button></div>
     <div class="editbox" id="ed-box">
-      <div id="ed-vbox"><video id="ed-video" controls></video></div>
+      <div id="ed-vbox"><video id="ed-video" controls></video><div id="ed-qc"></div></div>
       <div>
-        <label class="l" style="margin-top:0">Título para a postagem</label><input id="ed-title">
-        <label class="l">Estrutura de edição</label><div class="chips" id="ed-struct"></div><div class="hint" id="ed-struct-hint"></div>
-        <div id="ed-ctx-box"><label class="l">Texto do meme</label><textarea id="ed-ctx" rows="3" placeholder="Minha mãe: …&#10;Eu:"></textarea></div>
+        <label class="l" style="margin-top:0" for="ed-title">Título</label><input id="ed-title">
+        <div id="ed-struct-box"><label class="l">Estrutura de edição</label><div class="chips" id="ed-struct"></div><div class="hint" id="ed-struct-hint"></div></div>
+        <div id="ed-ctx-box"><label class="l">Texto do meme</label><textarea id="ed-ctx" rows="3"></textarea></div>
         <div id="ed-framing-box"><label class="l">Enquadramento</label><div class="chips" id="ed-framing"></div><div class="hint" id="ed-framing-hint"></div></div>
-        <div id="ed-times">
-          <div class="grid2">
-            <div><label class="l">Começa em</label><input id="ed-start"><div class="nudge"><button onclick="nudge('ed-start',-5)">−5s</button><button onclick="nudge('ed-start',-1)">−1s</button><button onclick="nudge('ed-start',1)">+1s</button><button onclick="nudge('ed-start',5)">+5s</button></div></div>
-            <div><label class="l">Termina em</label><input id="ed-end"><div class="nudge"><button onclick="nudge('ed-end',-5)">−5s</button><button onclick="nudge('ed-end',-1)">−1s</button><button onclick="nudge('ed-end',1)">+1s</button><button onclick="nudge('ed-end',5)">+5s</button></div></div>
-          </div>
-          <div class="hint" id="ed-len"></div>
-        </div>
+        <div id="ed-times"><div class="grid2">
+          <div><label class="l" for="ed-start">Começa em</label><input id="ed-start"><div class="nudge"><button onclick="nudge('ed-start',-5)">−5s</button><button onclick="nudge('ed-start',-1)">−1s</button><button onclick="nudge('ed-start',1)">+1s</button><button onclick="nudge('ed-start',5)">+5s</button></div></div>
+          <div><label class="l" for="ed-end">Termina em</label><input id="ed-end"><div class="nudge"><button onclick="nudge('ed-end',-5)">−5s</button><button onclick="nudge('ed-end',-1)">−1s</button><button onclick="nudge('ed-end',1)">+1s</button><button onclick="nudge('ed-end',5)">+5s</button></div></div>
+        </div><div class="hint" id="ed-len"></div></div>
         <div id="ed-items-box"><label class="l">Momentos da lista</label><div class="items" id="ed-items"></div></div>
+        <div id="ed-fx-box"><label class="l">Efeitos (desmarque para tirar)</label><div class="fxl" id="ed-fx"></div></div>
         <label class="l">O que é falado</label><div class="textbox" id="ed-text"></div>
       </div>
     </div>
     <div class="mf"><button onclick="closeEditor()">Cancelar</button><button class="primary" onclick="saveEdit()">Salvar e gerar de novo</button></div>
   </div>
 </div>
+<div class="mbg" id="dialog" onclick="if(event.target===this)closeDialog()"><div class="modal" role="dialog"><div class="mh"><h2 id="dlg-t"></h2><button class="small" onclick="closeDialog()">Fechar</button></div><div class="pb" id="dlg-b"></div><div class="mf" id="dlg-f"></div></div></div>
 <input type="file" id="music-file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.opus,.flac" style="display:none" onchange="uploadMusic(this.files[0])">
 <audio id="music-preview"></audio>
-<div class="toast" id="toast"></div>
-
-<script>
-const $ = s => document.querySelector(s);
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let CFG = null, MODELS = null, MACHINE = null, STATE = {projects: [], downloads: {}}, STRUCTS = [], MUSIC = [];
-
-const DURS = [['Curtos', 15, 30], ['Médios', 30, 60], ['Longos', 60, 90]];
-const ASPECTS = [['9:16','Vertical',9,16], ['1:1','Quadrado',12,12], ['16:9','Horizontal',16,9]];
-const CROPS = [['face','Automático'], ['center','Centralizar'], ['blur','Vídeo inteiro']];
-const FRAMINGS = [['auto','Automático','O KERF decide: segue quem fala, junta duas pessoas, divide a tela ou mostra o vídeo inteiro'], ['speaker','Seguir quem fala','Corta para a pessoa que está falando'], ['split','Tela dividida','Duas pessoas, uma em cima e outra embaixo'], ['center','Centralizar','Recorte fixo no meio da imagem'], ['fit','Vídeo inteiro','Mostra a imagem toda com fundo desfocado']];
-const STYLES = [
-  {id:'classic', name:'Clássico', font:'Anton', color:'#FFFFFF', hl:'#FFE000', upper:true},
-  {id:'modern', name:'Moderno', font:'Poppins', color:'#FFFFFF', hl:'#B18CFF', upper:false},
-  {id:'neon', name:'Neon', font:'Anton', color:'#FFFFFF', hl:'#3DFF8F', upper:true},
-  {id:'pink', name:'Pop', font:'Poppins', color:'#FFFFFF', hl:'#FF5CA8', upper:true},
-];
-const SIZES = [['Pequeno',70],['Médio',90],['Grande',115]];
-const POSITIONS = [['bottom','Embaixo'],['middle','No meio'],['top','Em cima']];
-const WM_POSITIONS = [['top','Em cima'],['middle','No meio'],['bottom','Embaixo']];
-
-/** Desenho de cada estrutura (celular em traço preto). */
-const PHONE = (inner) => `<svg viewBox="0 0 64 112" xmlns="http://www.w3.org/2000/svg" fill="none" stroke="#000" stroke-width="2.5"><rect x="2" y="2" width="60" height="108" fill="#fff"/>${inner}</svg>`;
-const PREVIEW = {
-  classic: PHONE(`<circle cx="32" cy="42" r="13"/><path d="M14 96c2-16 34-16 36 0"/><rect x="12" y="76" width="40" height="8" fill="#000"/>`),
-  turbo: PHONE(`<circle cx="32" cy="40" r="15"/><path d="M10 98c3-20 41-20 44 0"/><rect x="12" y="72" width="40" height="6" fill="#000"/><rect x="18" y="80" width="28" height="6" fill="#000"/><path d="M6 8l8 0M6 8l0 8M58 8l-8 0M58 8l0 8" stroke-width="2"/>`),
-  conversa: PHONE(`<circle cx="32" cy="34" r="12"/><path d="M14 74c2-16 34-16 36 0"/><rect x="8" y="80" width="34" height="5" fill="#000"/><rect x="8" y="88" width="26" height="5" fill="#000"/><rect x="8" y="96" width="30" height="5" fill="#000"/>`),
-  react_split: PHONE(`<rect x="2" y="2" width="60" height="36" fill="#fff"/><circle cx="32" cy="18" r="8"/><rect x="12" y="34" width="40" height="8" fill="#000"/><path d="M2 42h60" /><path d="M8 100l12-30 10 18 10-12 16 24" /><rect x="16" y="70" width="32" height="5" fill="#000"/>`),
-  react_destaque: PHONE(`<rect x="8" y="12" width="48" height="30" fill="#fff"/><circle cx="32" cy="27" r="7"/><rect x="2" y="48" width="60" height="34" fill="#000"/><rect x="40" y="70" width="18" height="10" fill="#fff"/><rect x="14" y="90" width="36" height="8" fill="#000"/>`),
-  cinema: PHONE(`<circle cx="40" cy="40" r="16"/><path d="M14 104c4-24 48-24 52 0"/><rect x="7" y="18" width="14" height="4" fill="#000"/><rect x="7" y="25" width="10" height="4" fill="#000"/><rect x="7" y="32" width="16" height="4" fill="#000"/><rect x="7" y="39" width="12" height="4" fill="#000"/>`),
-  meme: PHONE(`<rect x="2" y="2" width="60" height="108" fill="#000"/><rect x="2" y="30" width="60" height="22" fill="#fff"/><rect x="8" y="35" width="48" height="4" fill="#000"/><rect x="12" y="43" width="40" height="4" fill="#000"/><rect x="2" y="54" width="60" height="32" fill="#fff"/><circle cx="32" cy="70" r="8"/>`),
-  top: PHONE(`<rect x="12" y="8" width="40" height="7" fill="#000"/><text x="8" y="34" font-size="9" font-family="monospace" fill="#000" stroke="none">1.</text><rect x="18" y="28" width="26" height="5" fill="#000"/><text x="8" y="46" font-size="9" font-family="monospace" fill="#000" stroke="none">2.</text><rect x="18" y="40" width="20" height="5" fill="#000"/><text x="8" y="58" font-size="9" font-family="monospace" fill="#000" stroke="none">3.</text><circle cx="40" cy="80" r="12"/>`),
-};
-const SCOLOR = {classic:'#FFFFFF', turbo:'#FFD43B', conversa:'#B9F2FF', react_split:'#C4B5FD', react_destaque:'#FF9EC7', cinema:'#FFB86B', meme:'#A7F3A0', top:'#8EC5FF'};
-const CTL = {
-  cut_pauses: ['Cortar pausas', 'Uma fala emenda na outra, sem silêncio'],
-  reactions: ['Planos de reação', 'Câmera em quem ri ou escuta durante falas longas'],
-  emphasis_zoom: ['Zoom de ênfase', 'Zoom alternado nos cortes e aproximação nas frases fortes'],
-  speaker_colors: ['Cor por pessoa', 'Cada pessoa tem a sua cor de legenda'],
-  censor: ['Censurar palavrões', 'Escreve com números: c4r4lh0, p0rr4'],
-  title: ['Título na tela', 'Usa o título do clipe escolhido pela IA'],
-  grade: ['Cor de cinema', 'Mais contraste, cantos escuros e nitidez'],
-  captions: ['Legendas da fala', 'Mostra o que está sendo dito'],
-  sfx: ['Efeitos sonoros', 'Whoosh sutil nos zooms e nas transições'],
-};
-
-function toast(msg, ms=3500){ const t=$('#toast'); t.textContent=msg; t.classList.add('on'); clearTimeout(t._h); t._h=setTimeout(()=>t.classList.remove('on'), ms); }
-async function api(path, opts={}){
-  const o = {...opts};
-  if (o.body && !(o.body instanceof FormData)) { o.headers={'content-type':'application/json'}; o.body=JSON.stringify(o.body); }
-  const r = await fetch(path, o);
-  const j = await r.json().catch(()=>({}));
-  if (!r.ok) throw new Error(j.error || ('Erro '+r.status));
-  return j;
-}
-const fmt = t => { t=Math.max(0,t||0); const m=Math.floor(t/60), s=(t%60); return m+':'+(s<10?'0':'')+s.toFixed(1); };
-const parseT = v => { v=String(v).trim(); if(v.includes(':')) return v.split(':').reduce((a,p)=>a*60+parseFloat(p||0),0); return parseFloat(v); };
-const gb = mb => (mb/1000).toFixed(1).replace('.',',')+' GB';
-let saveTimer = null;
-function setCfg(patch){ Object.assign(CFG, patch); clearTimeout(saveTimer); saveTimer = setTimeout(()=>api('/api/config',{method:'POST',body:CFG}).catch(e=>toast(e.message)), 250); renderAll(); }
-
-// ---------- Situação ----------
-function installed(kind, file){ return !!MODELS && MODELS[kind].some(m=>m.installed && m.file===file); }
-function activeDownloads(){ return Object.values(STATE.downloads||{}).filter(d=>!d.done); }
-function configured(){
-  if (!CFG || !MODELS) return true;
-  const stt = CFG.stt_provider==='api' ? !!CFG.stt_api_key : (!!CFG.tier || installed('whisper', CFG.whisper_model));
-  const ai = CFG.llm_provider==='none' || CFG.llm_provider==='opencode' || (CFG.llm_provider==='api' ? !!CFG.llm_api_key || /localhost|127\.0\.0\.1/.test(CFG.llm_api_base) : (!!CFG.tier || installed('llm', CFG.llm_local_model)));
-  return stt && ai;
-}
-function modeOf(){ return CFG.llm_provider==='none' ? 'none' : CFG.llm_provider==='opencode' ? 'opencode' : (CFG.llm_provider==='api' ? 'online' : 'local'); }
-function tierInfo(id){ return MACHINE?.tiers.find(t=>t.id===id); }
-
-// ---------- Modelo de IA em uso ----------
-function llmInfo(file){ return MODELS?.llm.find(m=>m.file===file); }
-function aiLabel(){
-  if (!CFG) return '';
-  if (CFG.llm_provider==='none') return 'Sem IA';
-  if (CFG.llm_provider==='opencode') return 'Grátis na nuvem';
-  if (CFG.llm_provider==='api') return (CFG.llm_api_model||'IA online')+' · internet';
-  const m = llmInfo(CFG.llm_local_model);
-  return m ? m.name.replace(/ \(Q4_K_M\)/,'').replace(' Instruct','') : CFG.llm_local_model;
-}
-function dlPct(kind, file){ const d=(STATE.downloads||{})[kind+'/'+file] || (MODELS?.downloads||{})[kind+'/'+file]; return d && !d.done ? (d.total?Math.round(d.downloaded/d.total*100):0) : null; }
-function renderAI(){
-  if (!CFG || !MODELS) return;
-  $('#ai-chip-t').textContent = aiLabel();
-  // Seletor rápido na área de criar
-  const local = CFG.llm_provider==='local';
-  const opts = MODELS.llm.map(m=>{
-    const p = dlPct('llm', m.file);
-    const tag = m.installed ? '✓ no computador' : p!==null ? `baixando ${p}%` : `baixa ${gb(m.size_mb)}`;
-    return `<option value="${esc(m.file)}" ${local && m.file===CFG.llm_local_model?'selected':''}>${esc(m.name.replace(/ \(Q4_K_M\)/,''))} — ${tag}</option>`;
-  });
-  opts.unshift(`<option value="__opencode" ${CFG.llm_provider==='opencode'?'selected':''}>Grátis na nuvem — sem chave (troca sozinho)</option>`);
-  if (!local && CFG.llm_provider!=='opencode') opts.unshift(`<option value="" selected>${esc(aiLabel())}</option>`);
-  $('#q-ai').innerHTML = opts.join('');
-  const m = llmInfo(CFG.llm_local_model), p = local ? dlPct('llm', CFG.llm_local_model) : null;
-  $('#q-ai-h').textContent = CFG.llm_provider==='opencode' ? 'Se um modelo bater o limite, o próximo continua do mesmo ponto.' : !local ? 'Mude em Ajustes → Inteligência artificial' : p!==null ? `Baixando o modelo: ${p}%` : (m?.installed ? (m.desc||'') : 'Será baixado no primeiro uso');
-  // Lista em Ajustes
-  const el = $('#ai-models'); if (!el) return;
-  el.innerHTML = MODELS.llm.map(m=>{
-    const on = local && m.file===CFG.llm_local_model, p = dlPct('llm', m.file);
-    const right = on ? '<span class="tag inv">Em uso</span>' : `<button class="small" onclick="useModel('${esc(m.file)}')">Usar</button>`;
-    const st = m.installed ? '<span class="ok">● no computador</span>' : p!==null ? `<span class="muted">baixando ${p}%</span>` : `<span class="muted">baixa ${gb(m.size_mb)}</span>`;
-    return `<div class="aim ${on?'on':''}"><div class="grow"><b>${esc(m.name)}</b><div class="hint" style="margin:2px 0 0">${esc(m.desc||'')} · ${st}</div></div>${right}</div>`;
-  }).join('');
-  const w = $('#s-whisper');
-  if (w) w.innerHTML = MODELS.whisper.map(m=>`<option value="${esc(m.file)}" ${m.file===CFG.whisper_model?'selected':''}>${esc(m.name)} — ${m.installed?'✓ no computador':'baixa '+gb(m.size_mb)}</option>`).join('');
-}
-async function useModel(file){
-  if (!file) return;
-  if (file==='__opencode') return setup({mode:'opencode', tier: CFG.tier || MACHINE?.recommended}, 'Agora a IA é a grátis na nuvem (sem chave).');
-  const m = llmInfo(file);
-  setCfg({llm_provider:'local', llm_local_model:file});
-  if (m && !m.installed && m.id) { await api('/api/models/download',{method:'POST',body:{kind:'llm',id:m.id}}).catch(()=>{}); toast(`Baixando ${m.name}… você já pode usar o KERF; ele espera o download terminar.`, 6000); poll(); }
-  else toast(`Agora a IA é: ${aiLabel()}`);
-}
-async function useWhisper(file){
-  const m = MODELS.whisper.find(x=>x.file===file);
-  setCfg({stt_provider:'local', whisper_model:file});
-  if (m && !m.installed && m.id) { await api('/api/models/download',{method:'POST',body:{kind:'whisper',id:m.id}}).catch(()=>{}); poll(); }
-}
-
-function renderStatus(){
-  const s = $('#status'), t = $('#status-t'), dls = activeDownloads();
-  if (!configured()){ s.className='chip-status warn'; t.textContent='Configure'; }
-  else if (dls.length){
-    const tot = dls.reduce((a,d)=>a+(d.total||0),0), got = dls.reduce((a,d)=>a+d.downloaded,0);
-    s.className='chip-status busy'; t.textContent = 'Preparando '+(tot?Math.round(got/tot*100):0)+'%';
-  } else { s.className='chip-status ok'; t.textContent='Pronto'; }
-  $('#welcome').style.display = configured() ? 'none' : '';
-  const prep = $('#preparing');
-  if (configured() && dls.length){
-    const tot = dls.reduce((a,d)=>a+(d.total||0),0), got = dls.reduce((a,d)=>a+d.downloaded,0), p = tot?got/tot*100:0;
-    prep.style.display=''; $('#prep-title').textContent='Preparando o KERF…'; $('#prep-fill').style.height = p.toFixed(0)+'%'; $('#prep-pct').textContent = p.toFixed(0)+'%';
-    $('#prep-sub').textContent = `Baixando a inteligência artificial: ${gb(got/1e6)} de ${gb(tot/1e6)}. Só acontece uma vez. Você já pode colar um link.`;
-  } else {
-    const failed = Object.values(STATE.downloads||{}).filter(d=>d.done && d.error && !installed(d.kind, d.file));
-    if (configured() && failed.length){
-      prep.style.display=''; $('#prep-title').textContent='A preparação não terminou'; $('#prep-fill').style.height='0'; $('#prep-pct').textContent = '!';
-      $('#prep-sub').innerHTML = 'Não foi possível baixar a inteligência artificial. Verifique sua internet. <button class="small" style="margin-left:6px" onclick="retryDownloads()">Tentar de novo</button>';
-    } else prep.style.display='none';
-  }
-}
-async function retryDownloads(){
-  const failed = Object.values(STATE.downloads||{}).filter(d=>d.done && d.error);
-  for (const d of failed){ const m = MODELS[d.kind].find(x=>x.file===d.file); if (m) await api('/api/models/download',{method:'POST',body:{kind:d.kind,id:m.id}}).catch(()=>{}); }
-  toast('Tentando baixar de novo…'); poll();
-}
-
-// ---------- Boas-vindas ----------
-function tierCards(el, selected, onPick){
-  const rec = MACHINE?.recommended;
-  el.innerHTML = (MACHINE?.tiers||[]).map(t=>`<div class="tier ${t.id===selected?'on':''}" onclick="${onPick}('${t.id}')">
-    ${t.id===rec?'<span class="tag inv badge-rec">Ideal para o seu PC</span>':''}
-    <b>${esc(t.name)}</b><div class="s">${esc(t.desc)}</div><div class="z">Download único de ${gb(t.size_mb)} · ${t.min_ram_gb} GB de memória ou mais</div></div>`).join('');
-}
-function renderWelcome(){
-  if (!MACHINE) return;
-  const t = tierInfo(MACHINE.recommended);
-  $('#reco-title').textContent = `Recomendado para você: ${t.name}`;
-  $('#reco-sub').textContent = (MACHINE.ram_gb ? `Seu computador tem ${String(MACHINE.ram_gb).replace('.',',')} GB de memória. ` : '') + `Baixa ${gb(t.size_mb)} uma única vez e depois funciona sem internet.`;
-  tierCards($('#tiers-welcome'), null, 'setupLocal');
-}
-function togglePanel(id){ ['p-tiers','p-online'].forEach(p=>$('#'+p).style.display = p===id && $('#'+p).style.display==='none' ? '' : 'none'); }
-async function setup(body, msg){ try { await api('/api/setup',{method:'POST',body}); await refresh(); toast(msg, 5000); } catch(e){ toast(e.message); } }
-function setupLocal(tier){ setup({mode:'local', tier: typeof tier==='string' ? tier : undefined}, 'Tudo certo! Os arquivos estão sendo baixados. Você já pode colar um link.'); }
-function setupOnline(){ setup({mode:'online', key:$('#groq-key').value}, 'Pronto! O KERF vai usar o serviço online.'); }
-function setupNone(){ setup({mode:'none'}, 'Pronto! Os cortes serão escolhidos automaticamente.'); }
-
-// ---------- Opções rápidas ----------
-function quickSet(p){ setCfg(p); }
-function bump(d){ setCfg({max_clips: Math.min(30, Math.max(1, (CFG.max_clips||6)+d))}); }
-function chips(el, items, isOn, fn){ el.innerHTML = items.map((it,i)=>`<button class="${isOn(it)?'on':''}" onclick="${fn}(${i})">${it.html}</button>`).join(''); }
-function renderQuick(){
-  const st = CFG.structure || 'classic';
-  $('#q-count').textContent = CFG.max_clips;
-  $('#q-count-t').textContent = st==='top' ? 'Quantas listas' : 'Quantos clipes';
-  chips($('#q-dur'), DURS.map(([l,a,b])=>({html:`${l} ${a}–${b}s`,a,b})), d=>d.a===CFG.min_len && d.b===CFG.max_len, 'setDur');
-  chips($('#q-aspect'), ASPECTS.map(([v,l,w,h])=>({v,html:`<span class="ar" style="width:${w}px;height:${h}px"></span> ${l}`})), x=>x.v===CFG.aspect, 'setAspect');
-  chips($('#q-crop'), CROPS.map(([v,l])=>({v,html:l})), x=>x.v===CFG.crop_mode, 'setCrop');
-  $('#q-dir').checked = !!CFG.director; $('#q-hook').checked = !!CFG.hook_title;
-  $('#q-subs').checked = !!CFG.subtitles; $('#q-subs-t').textContent = CFG.subtitles ? 'Ligadas' : 'Desligadas';
-  // Enquadramento e legendas gerais só valem no Clássico; meme e lista têm duração própria
-  $('#o-crop').style.display = st==='classic' ? '' : 'none';
-  $('#o-subs').style.display = st==='classic' ? '' : 'none';
-  $('#o-dur').style.display = (st==='meme'||st==='top') ? 'none' : '';
-}
-function setDur(i){ setCfg({min_len:DURS[i][1], max_len:DURS[i][2]}); }
-function setAspect(i){ setCfg({aspect:ASPECTS[i][0]}); }
-function setCrop(i){ setCfg({crop_mode:CROPS[i][0]}); }
-
-// ---------- Estruturas ----------
-const structInfo = id => STRUCTS.find(s=>s.info.id===id);
-function optsOf(id){ return {...(structInfo(id)?.opts || {}), ...((CFG.styles||{})[id] || {})}; }
-function renderStructs(){
-  if (!STRUCTS.length) return;
-  const cur = CFG.structure || 'classic';
-  $('#structs').innerHTML = STRUCTS.map((s,i)=>`<button class="sc ${s.info.id===cur?'on':''}" style="--c:${SCOLOR[s.info.id]||'#fff'}" onclick="pickStruct('${s.info.id}')">
-    <div class="pv">${PREVIEW[s.info.id]||''}${s.info.id===cur?'<span class="pick">✓ Escolhida</span>':''}</div>
-    <div class="bd"><div class="nm"><span>${esc(s.info.name)}</span></div><div class="tl">${esc(s.info.tagline)}</div></div></button>`).join('');
-  renderDetail();
-}
-function renderDetail(){
-  const id = CFG.structure || 'classic', s = structInfo(id); if (!s) return;
-  const o = optsOf(id), c = s.info.controls;
-  const toggles = c.filter(k=>CTL[k]).map(k=>`<div class="ctl"><div class="lb"><b>${CTL[k][0]}</b><span>${CTL[k][1]}</span></div>
-      <label class="sw"><input type="checkbox" ${o[k]?'checked':''} onchange="setStyle('${id}',{${k}:this.checked})"><i></i><span></span></label></div>`).join('');
-  const texts = [
-    c.includes('name_tag') ? `<div class="ctl"><div class="lb"><b>Nome embaixo da webcam</b><span>Opcional (ex.: o nome do streamer)</span></div><input type="text" value="${esc(o.name_tag||'')}" placeholder="Nome" onchange="setStyle('${id}',{name_tag:this.value})"></div>` : '',
-    c.includes('list_title') ? `<div class="ctl"><div class="lb"><b>Título da lista</b><span>Vazio = "Melhores momentos"</span></div><input type="text" value="${esc(o.list_title||'')}" placeholder="Melhores momentos de…" onchange="setStyle('${id}',{list_title:this.value})"></div>` : '',
-    c.includes('items') ? `<div class="ctl"><div class="lb"><b>Momentos por lista</b><span>De 2 a 8</span></div><div class="stepper"><button onclick="setStyle('${id}',{items:Math.max(2,${o.items||4}-1)})">−</button><b>${o.items||4}</b><button onclick="setStyle('${id}',{items:Math.min(8,${o.items||4}+1)})">+</button></div></div>` : '',
-  ].join('');
-  let music = '';
-  if (c.includes('music')){
-    const opts = ['<option value="">Sem música</option>'].concat(MUSIC.map(m=>`<option value="${esc(m.name)}" ${m.name===o.music?'selected':''}>${esc(m.name)}</option>`));
-    if (o.music && !MUSIC.some(m=>m.name===o.music)) opts.push(`<option value="${esc(o.music)}" selected>${esc(o.music)} (não encontrada)</option>`);
-    music = `<div class="music"><div class="lb" style="margin-bottom:8px"><b style="font-size:13px;text-transform:uppercase">Música de fundo</b><div class="hint" style="margin:2px 0 0">Abaixa sozinha quando alguém fala.</div></div>
-      <div class="row"><select onchange="setStyle('${id}',{music:this.value})">${opts.join('')}</select>
-      <button class="small" onclick="previewMusic('${esc(o.music||'')}')" ${o.music?'':'disabled'}>▶ Ouvir</button>
-      <button class="small" onclick="$('#music-file')._for='${id}';$('#music-file').click()">＋ Enviar</button></div>
-      <div class="row" style="margin-top:10px"><span style="font-size:11px;font-weight:700;text-transform:uppercase">Volume</span><input type="range" min="0.05" max="0.6" step="0.01" value="${o.music_volume||0.2}" onchange="setStyle('${id}',{music_volume:Number(this.value)})" ${o.music?'':'disabled'}><span style="font-size:12px;min-width:38px">${Math.round((o.music_volume||0.2)*100)}%</span></div></div>`;
-  }
-  const none = !c.length ? `<div class="hint">Este estilo usa o enquadramento, as legendas e a duração escolhidos acima e em Ajustes.</div>` : '';
-  $('#detail').style.setProperty('--c', SCOLOR[id]||'#fff');
-  $('#detail').innerHTML = `<div class="left"><span class="tag inv">${esc(s.info.best_for)}</span><h3 style="margin-top:12px">${esc(s.info.name)}</h3><div class="hint" style="margin-top:4px">${esc(s.info.tagline)}</div>
-      <ol>${s.info.steps.map(x=>`<li>${esc(x)}</li>`).join('')}</ol></div>
-    <div><span class="tag">Opções</span><div style="margin-top:8px">${toggles}${texts}${music}${none}</div></div>`;
-}
-function pickStruct(id){ setCfg({structure:id}); }
-function setStyle(id, patch){
-  const styles = {...(CFG.styles||{})};
-  styles[id] = {...optsOf(id), ...patch};
-  setCfg({styles});
-}
-function previewMusic(name){
-  const a = $('#music-preview');
-  if (!name) return;
-  if (!a.paused && a.dataset.n===name){ a.pause(); return; }
-  a.src = '/music/'+encodeURIComponent(name); a.dataset.n=name; a.currentTime=0; a.play().catch(()=>toast('Não foi possível tocar a música.'));
-}
-async function loadMusic(){ try { MUSIC = (await api('/api/music')).music; } catch(e){ MUSIC = []; } renderMusicLib(); }
-function renderMusicLib(){
-  const el = $('#music-lib'); if (!el) return;
-  el.innerHTML = MUSIC.length ? MUSIC.map(m=>`<div class="model"><div class="grow">${esc(m.name)} <span class="hint">· ${(m.size/1e6).toFixed(1).replace('.',',')} MB</span></div>
-    <button class="small" onclick="previewMusic('${esc(m.name)}')">▶</button><button class="small ghost danger" onclick="delMusic('${esc(m.name)}')">Remover</button></div>`).join('')
-    : '<div class="hint">Nenhuma música ainda.</div>';
-}
-function uploadMusic(f){
-  if (!f) return;
-  const target = $('#music-file')._for; $('#music-file')._for = null;
-  const fd = new FormData(); fd.append('file', f);
-  toast('Enviando música…', 8000);
-  api('/api/music', {method:'POST', body:fd}).then(async r=>{
-    $('#music-file').value=''; await loadMusic();
-    if (target) setStyle(target, {music:r.name}); else renderDetail();
-    toast('Música adicionada!');
-  }).catch(e=>toast(e.message));
-}
-async function delMusic(name){ if(!confirm('Remover '+name+'?')) return; await api('/api/music/delete',{method:'POST',body:{name}}).catch(e=>toast(e.message)); await loadMusic(); renderDetail(); }
-
-// ---------- Projetos ----------
-function srcTab(t){
-  $('#tab-link').classList.toggle('on', t==='link'); $('#tab-file').classList.toggle('on', t==='file');
-  $('#src-link').style.display = t==='link'?'':'none'; $('#src-file').style.display = t==='file'?'':'none';
-}
-function guard(){ if (!configured()){ toast('Primeiro escolha como o KERF vai trabalhar (logo acima).'); window.scrollTo({top:0,behavior:'smooth'}); return false; } return true; }
-async function submitUrl(){
-  if (!guard()) return;
-  const url = $('#url').value.trim(); if(!url) return toast('Cole o link de um vídeo.');
-  if (!/^https?:\/\//i.test(url)) return toast('Isso não parece um link. Ele deve começar com https://');
-  try { await api('/api/projects', {method:'POST', body:{url, structure: CFG.structure}}); $('#url').value=''; toast('Começamos! Acompanhe logo abaixo.'); await poll(); $('#projects').scrollIntoView({behavior:'smooth',block:'start'}); }
-  catch(e){ toast(e.message); }
-}
-function upload(f){
-  if(!f || !guard()) return;
-  const fd = new FormData(); fd.append('structure', CFG.structure || ''); fd.append('file', f);
-  const xhr = new XMLHttpRequest(); const bar=$('#upbar'); bar.style.display='block';
-  xhr.upload.onprogress = e => { if(e.lengthComputable) bar.firstElementChild.style.width=(e.loaded/e.total*100)+'%'; };
-  xhr.onload = () => { bar.style.display='none'; $('#file').value=''; if(xhr.status>=300){ try{toast(JSON.parse(xhr.responseText).error)}catch{toast('Não foi possível enviar o arquivo.')} } else toast('Vídeo enviado! Acompanhe logo abaixo.'); poll(); };
-  xhr.onerror = () => { bar.style.display='none'; toast('Não foi possível enviar o arquivo.'); };
-  xhr.open('POST','/api/upload'); xhr.send(fd);
-}
-document.addEventListener('paste', e=>{
-  const t = (e.clipboardData||window.clipboardData)?.getData('text')||'';
-  if (/^https?:\/\//i.test(t.trim()) && !['INPUT','TEXTAREA'].includes(document.activeElement?.tagName)){ e.preventDefault(); srcTab('link'); $('#url').value = t.trim(); $('#url').focus(); renderStats(); toast('Link colado. Aperte Enter para cortar.'); }
-});
-document.addEventListener('keydown', e=>{ if (e.key==='/' && !['INPUT','TEXTAREA','SELECT'].includes(document.activeElement?.tagName)){ e.preventDefault(); srcTab('link'); $('#url').focus(); } });
-async function pasteLink(){
-  try { const t = (await navigator.clipboard.readText()).trim(); if (t){ $('#url').value = t; renderStats(); $('#url').focus(); } else toast('A área de transferência está vazia.'); }
-  catch(e){ $('#url').focus(); toast('Cole com Ctrl+V.'); }
-}
-const drop = $('#drop');
-['dragenter','dragover'].forEach(ev=>drop.addEventListener(ev, e=>{e.preventDefault(); drop.classList.add('over');}));
-['dragleave','drop'].forEach(ev=>drop.addEventListener(ev, e=>{e.preventDefault(); drop.classList.remove('over');}));
-drop.addEventListener('drop', e=>upload(e.dataTransfer.files[0]));
-
-async function act(id, what){
-  if (what==='delete' && !confirm('Apagar este vídeo e todos os clipes dele?')) return;
-  try { await api(`/api/projects/${id}/${what}`, {method:'POST'}); poll(); } catch(e){ toast(e.message); }
-}
-function downloadAll(id){
-  const p = STATE.projects.find(x=>x.id===id); if (!p) return;
-  const done = p.clips.filter(c=>c.status==='done').sort((a,b)=>b.score-a.score);
-  done.forEach((c,i)=>setTimeout(()=>{ const a=document.createElement('a'); a.href=`/files/${id}/${c.name}.mp4?v=${c.rev}`; a.download=fileName(c)+'.mp4'; document.body.appendChild(a); a.click(); a.remove(); }, i*700));
-  toast(`Baixando ${done.length} clipes…`);
-}
-const fileName = c => (c.title||c.name).replace(/[\\/:*?"<>|]/g,'').slice(0,60) || c.name;
-function aspectClass(){ const a=CFG?.aspect; return a==='1:1'?'r11':a==='4:5'?'r45':a==='16:9'?'r169':''; }
-const FLOW = [['1','Baixar'], ['2','Ouvir'], ['3','Escolher'], ['4','Editar']];
-function stepOf(p){
-  const s = p.stage||'';
-  if (/Gerando|Renderizando/.test(s)) return 3;
-  if (/Analisando|Carregando modelo|Conectando|Buscando|Trechos|inteligência/.test(s)) return 2;
-  if (/Transcrevendo|Extraindo|transcrição/.test(s)) return 1;
-  if (/Baixando|Juntando|baixador|login/.test(s)) return 0;
-  return p.clips.length ? 3 : 0;
-}
-const FUN = [
-  ['Pegando o vídeo…','Chegando o material bruto…'],
-  ['Ouvindo cada palavra…','Anotando quem falou o quê…','Marcando o tempo de cada palavra…'],
-  ['Procurando ganchos fortes…','Caçando as melhores piadas…','Separando o que prende do que enrola…','Pensando como um editor…'],
-  ['Cortando as pausas…','Colocando zoom na hora certa…','Pintando as legendas…','Acertando o volume…'],
-];
-function funLine(k){ const a = FUN[k]||FUN[3]; return a[Math.floor(Date.now()/3500)%a.length]; }
-const STATUS = {queued:'Na fila', running:'Criando', done:'Pronto', error:'Não deu certo', cancelled:'Cancelado'};
-const structName = id => structInfo(id)?.info.name || (id ? id : 'Clássico');
-const friendlyStage = s => (s||'').replace('Transcrevendo (whisper.cpp)','Ouvindo o vídeo').replace(/Transcrevendo via API.*/,'Ouvindo o vídeo').replace(/^Transcrevendo$/,'Ouvindo o vídeo').replace('Extraindo áudio','Preparando o áudio').replace(/Analisando com IA.*/,'A inteligência artificial está assistindo').replace(/Buscando mais trechos.*/,'Procurando mais momentos bons').replace('Carregando modelo de IA local','Ligando a inteligência artificial').replace('Conectando à IA','Conectando à inteligência artificial').replace(/Gerando clipe (\d+)\/(\d+)/,'Editando o clipe $1 de $2');
-
-function clipHtml(p, c){
-  const base = `/files/${p.id}/${c.name}`;
-  let media;
-  if (c.status==='done') media = `<video controls preload="none" playsinline poster="${base}.jpg?v=${c.rev}" src="${base}.mp4?v=${c.rev}" onmouseenter="hoverPlay(this,true)" onmouseleave="hoverPlay(this,false)"></video>`;
-  else if (c.status==='rendering') media = `<div class="wait">Editando ${Math.round(c.progress*100)}%<div class="mini"><div style="width:${c.progress*100}%"></div></div></div>`;
-  else if (c.status==='error') media = `<div class="wait">Não foi possível criar este clipe.<br>Clique em Ajustar e tente de novo.</div>`;
-  else media = `<div class="wait">Na fila</div>`;
-  const len = c.items && c.items.length ? c.items.reduce((a,m)=>a+(m.end-m.start),0) : c.end-c.start;
-  return `<div class="clip ${aspectClass()}" data-k="${p.id}-${c.index}">
-    <div class="media"><div class="pill l" title="Chance de viralizar">★ ${c.score}</div><div class="pill r">${len.toFixed(0)}s</div>${media}</div>
-    <div class="ci">
-      <div class="t">${esc(c.title)}</div>
-      ${c.framing_desc && c.status==='done'?`<div class="r" title="Como o clipe foi editado">▣ ${esc(c.framing_desc)}</div>`:''}
-      ${c.reason?`<div class="r">${esc(c.reason)}</div>`:''}
-      <div class="acts">
-        ${c.status==='done'?`<a class="btn small primary" href="${base}.mp4?v=${c.rev}" download="${esc(fileName(c))}.mp4">Baixar</a>`:''}
-        <button class="small" onclick="openEditor('${p.id}',${c.index})">Ajustar</button>
-        <button class="small" onclick="copyTitle('${p.id}',${c.index})" title="Copiar título">⧉</button>
-      </div>
-    </div></div>`;
-}
-function hoverPlay(v, on){
-  if (on){ if (v.paused){ v.muted = true; v._hover = true; v.play().catch(()=>{}); } }
-  else if (v._hover){ v.pause(); v._hover = false; }
-}
-function findClip(id, idx){ const p = STATE.projects.find(x=>x.id===id); return [p, p?.clips.find(c=>c.index===idx)]; }
-function copyTitle(id, idx){ const [,c]=findClip(id,idx); navigator.clipboard?.writeText(c.title).then(()=>toast('Título copiado!')); }
-
-const cards = new Map();
-function renderProjects(){
-  const root = $('#projects'); const list = STATE.projects;
-  $('#count').textContent = list.length ? `${list.length} ${list.length>1?'vídeos':'vídeo'}` : '0';
-  if (!list.length){ root.innerHTML = '<div class="card empty"><div class="big">✂</div><b>Nenhum clipe ainda.</b><div class="hint">Cole um link lá em cima (ou aperte Ctrl+V em qualquer lugar da página) e veja a mágica acontecer.</div></div>'; cards.clear(); return; }
-  if (root.querySelector('.empty')) root.innerHTML='';
-  const seen = new Set();
-  list.forEach((p, i) => {
-    seen.add(p.id);
-    let el = cards.get(p.id);
-    if (!el){
-      el = document.createElement('div'); el.className='card proj';
-      el.innerHTML = `<div class="ph"><div class="grow"><div class="pt"></div><div class="ps"></div></div><span class="tag sname"></span><span class="st"></span></div>
-        <div class="prog"><div class="flow"></div><div class="bar" style="margin-top:14px"><div></div></div><div class="stage"></div></div>
-        <div class="msgs"></div><div class="pacts"></div><div class="clips"></div>`;
-      cards.set(p.id, el);
-    }
-    if (root.children[i] !== el) root.insertBefore(el, root.children[i] || null);
-    el.querySelector('.pt').textContent = p.title || p.source;
-    el.querySelector('.sname').textContent = structName(p.structure);
-    const done = p.clips.filter(c=>c.status==='done').length;
-    el.querySelector('.ps').textContent = [p.duration?`Vídeo de ${fmt(p.duration).replace(/\.\d$/,'')}`:'', done?`${done} ${done>1?'clipes':'clipe'}`:'', p.ai_model?`IA: ${p.ai_model}`:''].filter(Boolean).join(' · ');
-    const st = el.querySelector('.st'); st.className='st '+p.status; st.innerHTML=`<span>${STATUS[p.status]||p.status}</span>`;
-    const active = p.status==='running'||p.status==='queued';
-    el.querySelector('.prog').style.display = active ? '' : 'none';
-    if (active){
-      const k = stepOf(p);
-      el.querySelector('.flow').innerHTML = FLOW.map(([ic,n],j)=>`<div class="fs ${j<k?'ok':j===k?'on':''}"><i>${j<k?'✓':ic}</i>${n}</div>`).join('');
-      el.querySelector('.bar>div').style.width = (p.progress*100).toFixed(1)+'%';
-      el.querySelector('.stage').innerHTML = p.status==='queued' ? 'Aguardando o vídeo anterior terminar…' : `<b>${esc(friendlyStage(p.stage))}</b> · ${Math.round(p.progress*100)}% <span class="fun">${esc(funLine(k))}</span>`;
-    }
-    const msgs = el.querySelector('.msgs');
-    const errTxt = (p.status==='error') ? (p.error||'') : (p.status==='cancelled' ? 'Você cancelou este vídeo.' : '');
-    const noteTxt = !active && p.notice ? p.notice : '';
-    const key = errTxt+'|'+noteTxt+'|'+(p.error_detail||'');
-    if (msgs._k !== key){
-      msgs._k = key;
-      msgs.innerHTML = (errTxt ? `<div class="err">✕ ${esc(errTxt)}${p.error_detail?`<details><summary>Detalhes técnicos</summary><pre>${esc(p.error_detail)}</pre></details>`:''}</div>` : '') + (noteTxt ? `<div class="note">! ${esc(noteTxt)}</div>` : '');
-      msgs.style.display = (errTxt||noteTxt) ? '' : 'none';
-    }
-    const acts = el.querySelector('.pacts'); const actsKey = p.status+done;
-    if (acts._k !== actsKey){
-      acts._k = actsKey;
-      acts.innerHTML = (active ? `<button class="small" onclick="act('${p.id}','cancel')">■ Parar</button>` :
-        (done>1?`<button class="small primary" onclick="downloadAll('${p.id}')">Baixar todos</button>`:'') +
-        `<button class="small" onclick="act('${p.id}','retry')" title="Escolhe os momentos de novo">⟳ ${p.status==='done'?'Outros clipes':'Tentar de novo'}</button>`) +
-        `<button class="small ghost" onclick="act('${p.id}','open')">Abrir pasta</button><span class="grow"></span>` +
-        (active?'':`<button class="small ghost" onclick="act('${p.id}','retranscribe')" title="Ouve o vídeo de novo do zero">Ouvir de novo</button>`) +
-        `<button class="small ghost danger" onclick="act('${p.id}','delete')">Apagar</button>`;
-    }
-    const sig = JSON.stringify(p.clips.map(c=>[c.status,c.rev,c.title,c.start,c.end,c.framing_desc,c.status==='rendering'?Math.round(c.progress*20):0])) + aspectClass();
-    const box = el.querySelector('.clips');
-    if (box._s !== sig){
-      box._s = sig;
-      const old = new Map([...box.children].map(n => [n.dataset.k, n]));
-      const nodes = [];
-      p.clips.slice().sort((a,b)=>b.score-a.score).forEach(c => {
-        const k = `${p.id}-${c.index}`; const s = JSON.stringify([c.status,c.rev,c.title,c.start,c.end,c.framing_desc,c.status==='rendering'?Math.round(c.progress*20):0]);
-        let n = old.get(k);
-        if (!n || n._s !== s){ const t=document.createElement('div'); t.innerHTML=clipHtml(p,c); n=t.firstElementChild; n._s=s; }
-        nodes.push(n);
-      });
-      box.replaceChildren(...nodes);
-    }
-  });
-  for (const [id, el] of cards) if (!seen.has(id)){ el.remove(); cards.delete(id); }
-}
-
-// ---------- Ajustar clipe ----------
-let EDIT = null;
-function openEditor(id, idx){
-  const [p, c] = findClip(id, idx); if (!c) return;
-  if (p.status==='running'||p.status==='queued') return toast('Espere este vídeo terminar para ajustar os clipes.');
-  EDIT = {id, idx, structure: c.structure || p.structure || 'classic', hasItems: !!(c.items && c.items.length)};
-  $('#ed-title').value = c.title; $('#ed-start').value = fmt(c.start); $('#ed-end').value = fmt(c.end);
-  $('#ed-ctx').value = c.context || '';
-  EDIT.framing = c.framing || 'auto';
-  $('#ed-items').innerHTML = (c.items||[]).map((m,i)=>`<div><b>${i+1}.</b> ${esc(m.label||'—')} <span class="muted">(${fmt(m.start)}–${fmt(m.end)})</span></div>`).join('');
-  renderEditStruct(c);
-  $('#ed-text').textContent = c.text || '';
-  const v = $('#ed-video'), has = c.status==='done';
-  v.src = has ? `/files/${id}/${c.name}.mp4?v=${c.rev}` : '';
-  $('#ed-vbox').style.display = has ? '' : 'none'; $('#ed-box').style.gridTemplateColumns = has ? '' : '1fr';
-  edLen(); $('#editor').classList.add('on');
-}
-function renderEditStruct(c){
-  const st = EDIT.structure;
-  chips($('#ed-struct'), STRUCTS.map(s=>({v:s.info.id, html:esc(s.info.name)})), x=>x.v===st, 'pickEditStruct');
-  $('#ed-struct-hint').textContent = structInfo(st)?.info.tagline || '';
-  $('#ed-ctx-box').style.display = st==='meme' ? '' : 'none';
-  $('#ed-framing-box').style.display = st==='classic' ? '' : 'none';
-  const list = st==='top' && EDIT.hasItems;
-  $('#ed-times').style.display = list ? 'none' : '';
-  $('#ed-items-box').style.display = list ? '' : 'none';
-  renderFraming(c);
-}
-function pickEditStruct(i){ EDIT.structure = STRUCTS[i].info.id; const [,c]=findClip(EDIT.id, EDIT.idx); renderEditStruct(c); }
-function closeEditor(){ $('#editor').classList.remove('on'); $('#ed-video').pause(); }
-function nudge(id, d){ const el=$('#'+id); el.value = fmt(Math.max(0, parseT(el.value)+d)); edLen(); }
-function edLen(){ const d = parseT($('#ed-end').value)-parseT($('#ed-start').value); $('#ed-len').textContent = isFinite(d) ? `Duração: ${d.toFixed(1).replace('.',',')} segundos` : ''; }
-['ed-start','ed-end'].forEach(i=>$('#'+i).addEventListener('input', edLen));
-function renderFraming(c){
-  chips($('#ed-framing'), FRAMINGS.map(([v,l])=>({v,html:l})), x=>x.v===EDIT.framing, 'pickFraming');
-  const f = FRAMINGS.find(x=>x[0]===EDIT.framing);
-  $('#ed-framing-hint').textContent = (f?f[2]:'') + (c && c.framing_desc && EDIT.framing==='auto' ? ` · Neste clipe: ${c.framing_desc}` : '');
-}
-function pickFraming(i){ EDIT.framing = FRAMINGS[i][0]; const [,c]=findClip(EDIT.id, EDIT.idx); renderFraming(c); }
-async function saveEdit(){
-  try { await api(`/api/projects/${EDIT.id}/clips/${EDIT.idx}/render`, {method:'POST', body:{start:parseT($('#ed-start').value), end:parseT($('#ed-end').value), title:$('#ed-title').value, framing:EDIT.framing, structure:EDIT.structure, context:$('#ed-ctx').value}}); closeEditor(); toast('Editando o clipe de novo…'); poll(); }
-  catch(e){ toast(e.message); }
-}
-
-// ---------- Ajustes ----------
-function styleOf(){ return STYLES.find(s=>s.font===CFG.sub_font && s.hl.toLowerCase()===String(CFG.sub_highlight).toLowerCase() && !!s.upper===!!CFG.sub_uppercase)?.id; }
-function renderSettings(){
-  if (!$('#settings').classList.contains('on')) return;
-  const m = modeOf();
-  document.querySelectorAll('#modes .mode').forEach(x=>x.classList.toggle('on', x.dataset.v===m));
-  $('#m-local').style.display = m==='local'?'':'none'; $('#m-online').style.display = m==='online'?'':'none'; $('#m-opencode').style.display = m==='opencode'?'':'none';
-  if (document.activeElement!==$('#s-oc-models')) $('#s-oc-models').value = CFG.opencode_models||'';
-  const curTier = MACHINE?.tiers.find(t=>t.llm_file===CFG.llm_local_model && t.whisper_file===CFG.whisper_model)?.id;
-  tierCards($('#tiers-settings'), curTier, 'pickTier');
-  $('#tier-hint').textContent = curTier ? 'Ao trocar, os arquivos necessários são baixados sozinhos.' : 'Você escolheu os modelos à mão (veja abaixo). Clique numa qualidade para voltar ao conjunto pronto.';
-  const sty = styleOf();
-  $('#styles').innerHTML = STYLES.map(s=>{
-    const w = ['Isso','vai','mudar'].map((x,i)=>{ const t = s.upper?x.toUpperCase():x; return i===1?`<span style="color:${s.hl}">${t}</span>`:t; }).join(' ');
-    return `<div class="sty ${s.id===sty?'on':''}" onclick="pickStyle('${s.id}')"><div class="pv" style="font-family:${s.font};color:${s.color}">${w}</div><div class="nm">${s.name}</div></div>`;
-  }).join('');
-  chips($('#s-pos'), POSITIONS.map(([v,l])=>({v,html:l})), x=>x.v===CFG.sub_position, 'pickPos');
-  chips($('#s-size'), SIZES.map(([l,v])=>({v,html:l})), x=>Math.abs(x.v-CFG.sub_size)<8, 'pickSize');
-  chips($('#s-wm-pos'), WM_POSITIONS.map(([v,l])=>({v,html:l})), x=>x.v===(CFG.watermark_position||'top'), 'pickWmPos');
-  if (document.activeElement!==$('#s-wm')) $('#s-wm').value = CFG.watermark||'';
-  chips($('#s-quality'), [['1080','Máxima nitidez (60 fps)'],['720','Mais rápida']].map(([v,l])=>({v,html:l})), x=>x.v===CFG.quality, 'pickQuality');
-  $('#s-lang').value = CFG.language; if (document.activeElement!==$('#s-extra')) $('#s-extra').value = CFG.extra_prompt||'';
-  const adv = {'a-llm-base':'llm_api_base','a-llm-model':'llm_api_model','a-llm-key':'llm_api_key','a-stt':'stt_provider','a-stt-base':'stt_api_base','a-stt-model':'stt_api_model','a-stt-key':'stt_api_key','a-ctx':'llm_ctx','a-threads':'threads','a-min':'min_len','a-max':'max_len','a-ytdlp':'ytdlp_args'};
-  for (const [id,f] of Object.entries(adv)) if (document.activeElement!==$('#'+id)) $('#'+id).value = CFG[f];
-  renderMusicLib();
-}
-document.querySelectorAll('#modes .mode').forEach(x=>x.onclick=()=>pickMode(x.dataset.v));
-function pickMode(v){
-  if (v==='opencode') return setup({mode:'opencode', tier: CFG.tier || MACHINE?.recommended, key: $('#s-oc-key').value}, 'Pronto! Os cortes serão escolhidos pela IA grátis na nuvem.');
-  if (v==='online'){ $('#m-local').style.display='none'; $('#m-online').style.display=''; document.querySelectorAll('#modes .mode').forEach(x=>x.classList.toggle('on', x.dataset.v==='online')); return; }
-  if (v==='local') setup({mode:'local', tier: CFG.tier || MACHINE?.recommended}, 'Pronto! Usando a inteligência artificial do seu computador.');
-  if (v==='none') setup({mode:'none', tier: CFG.tier || MACHINE?.recommended}, 'Pronto! Os cortes serão escolhidos automaticamente.');
-}
-function pickTier(id){ setup({mode:'local', tier:id}, `Qualidade "${tierInfo(id).name}" escolhida. Os arquivos são baixados sozinhos.`); }
-function saveOpencode(){ setup({mode:'opencode', tier: CFG.tier || MACHINE?.recommended, key:$('#s-oc-key').value}, 'Chave do OpenCode salva.'); $('#s-oc-key').value=''; }
-function saveOnline(){ setup({mode:'online', key:$('#s-groq').value}, 'Pronto! Usando o serviço online.'); }
-function pickStyle(id){ const s=STYLES.find(x=>x.id===id); setCfg({sub_font:s.font, sub_color:s.color, sub_highlight:s.hl, sub_uppercase:s.upper, subtitles:true}); }
-function pickPos(i){ setCfg({sub_position:POSITIONS[i][0]}); }
-function pickWmPos(i){ setCfg({watermark_position:WM_POSITIONS[i][0]}); }
-function pickSize(i){ setCfg({sub_size:SIZES[i][1]}); }
-function pickQuality(i){ setCfg({quality:['1080','720'][i]}); }
-async function openSettings(sec){ $('#settings').classList.add('on'); renderSettings(); renderModels(); loadSys(); if (sec) setTimeout(()=>$('#'+sec)?.scrollIntoView({behavior:'smooth',block:'start'}), 60); }
-function closeSettings(){ $('#settings').classList.remove('on'); $('#music-preview').pause(); }
-function renderModels(){
-  if (!MODELS) return;
-  const d = MODELS.downloads || {};
-  const rows = [...MODELS.whisper.map(m=>['whisper',m]), ...MODELS.llm.map(m=>['llm',m])].map(([k,m])=>{
-    const dl = d[k+'/'+m.file];
-    let right = m.installed ? `<span class="tag inv">No computador</span> <button class="small ghost danger" onclick="delModel('${k}','${esc(m.file)}')">Remover</button>`
-      : dl && !dl.done ? `<span class="tag">${dl.total?Math.round(dl.downloaded/dl.total*100):0}%</span>`
-      : `<button class="small" onclick="dlModel('${k}','${esc(m.id)}')">Baixar</button>`;
-    return `<div class="model"><div class="grow">${esc(m.name)} <span class="hint">· ${gb(m.size_mb)}</span></div>${right}</div>`;
-  });
-  $('#a-models').innerHTML = rows.join('');
-}
-async function dlModel(kind, id){ try { await api('/api/models/download',{method:'POST',body:{kind,id}}); } catch(e){ toast(e.message); } await refreshModels(); poll(); }
-async function customDownload(){ try { await api('/api/models/download',{method:'POST',body:{kind:$('#custom-kind').value,url:$('#custom-url').value}}); $('#custom-url').value=''; await refreshModels(); poll(); } catch(e){ toast(e.message); } }
-async function delModel(kind, file){ if(!confirm('Remover '+file+' do computador?')) return; try { await api('/api/models/delete',{method:'POST',body:{kind,file}}); await refreshModels(); } catch(e){ toast(e.message); } }
-async function testLlm(){
-  $('#adv-out').textContent='Testando…';
-  try { const r = await api('/api/test-llm',{method:'POST',body:CFG}); $('#adv-out').textContent='✔ A IA respondeu: '+r.reply.slice(0,80); }
-  catch(e){ $('#adv-out').textContent='✕ '+e.message; }
-}
-async function updateYtdlp(){ $('#adv-out').textContent='Atualizando…'; try { const r=await api('/api/ytdlp-update',{method:'POST'}); $('#adv-out').textContent='✔ '+r.output; loadSys(); } catch(e){ $('#adv-out').textContent='✕ '+e.message; } }
-async function loadSys(){
-  try { const s = await api('/api/system');
-    $('#sysinfo').innerHTML = [['Versão',s.version],['Memória',MACHINE?.ram_gb?MACHINE.ram_gb+' GB':'?'],['ffmpeg',s.ffmpeg],['yt-dlp',s.ytdlp],['whisper.cpp',s.whisper],['llama.cpp',s.llama],['AVX2',s.avx2?'sim':'não'],['Pasta de dados',s.data_dir]]
-      .map(([a,b])=>`<div>${a}</div><div>${esc(b)}</div>`).join('');
-  } catch(e){}
-}
-async function quit(){ if(!confirm('Fechar o KERF? Vídeos em andamento serão interrompidos.')) return; await api('/api/shutdown',{method:'POST'}).catch(()=>{}); document.body.innerHTML='<main><div class="card empty"><div class="big">KERF</div>O KERF foi fechado. Pode fechar esta aba.</div></main>'; }
-
-// ---------- Atualização ----------
-function renderAll(){ if (!CFG) return; renderQuick(); renderStatus(); renderWelcome(); renderStructs(); renderSettings(); renderAI(); renderStats(); }
-async function refreshModels(){ MODELS = await api('/api/models'); renderModels(); renderAI(); }
-let pollTimer = null, lastDl = '', lastStatus = null;
-function celebrate(n){
-  const box = $('#confetti'); box.innerHTML = '';
-  const cols = ['#FFD43B','#FF6B9D','#4DABF7','#69DB7C','#B197FC','#111'];
-  for (let i=0;i<90;i++){ const s=document.createElement('i'); s.style.left=(Math.random()*100)+'%'; s.style.background=cols[i%cols.length]; s.style.animationDelay=(Math.random()*0.4)+'s'; s.style.transform=`rotate(${Math.random()*360}deg)`; s.style.width=s.style.height=(6+Math.random()*8)+'px'; box.appendChild(s); }
-  box.classList.add('on'); setTimeout(()=>box.classList.remove('on'), 2600);
-  toast(`✓ ${n} ${n>1?'clipes prontos':'clipe pronto'}! Role para baixo.`, 5000);
-  flashTitle(`✓ ${n} clipes prontos`);
-}
-let titleTimer = null;
-function flashTitle(msg){ clearInterval(titleTimer); if (!document.hidden) return; let on=false; titleTimer=setInterval(()=>{ document.title = (on=!on) ? msg : 'KERF'; }, 1000); }
-document.addEventListener('visibilitychange', ()=>{ if (!document.hidden){ clearInterval(titleTimer); document.title='KERF'; } });
-function renderStats(){
-  const clips = STATE.projects.flatMap(p=>p.clips.filter(c=>c.status==='done'));
-  const secs = clips.reduce((a,c)=>a+(c.items&&c.items.length?c.items.reduce((x,m)=>x+(m.end-m.start),0):c.end-c.start),0);
-  const hours = clips.length * 25 / 60; // ~25 min de edição manual por clipe
-  $('#st-clips').textContent = clips.length;
-  $('#st-videos').textContent = STATE.projects.length;
-  $('#st-time').textContent = hours < 1 ? Math.round(hours*60)+' min' : hours.toFixed(1).replace('.',',')+' h';
-  $('#st-sec').textContent = Math.round(secs/60)+' min';
-  const running = STATE.projects.find(p=>p.status==='running'||p.status==='queued');
-  document.querySelectorAll('.steps .s').forEach((el,i)=>{
-    const done = i===0 ? !!$('#url').value.trim() || !!running : i===1 ? !!CFG?.structure : !!running;
-    el.classList.toggle('ok', done);
-  });
-}
-function checkCelebrate(){
-  const now = Object.fromEntries(STATE.projects.map(p=>[p.id, p.status]));
-  if (lastStatus) for (const p of STATE.projects)
-    if (p.status==='done' && lastStatus[p.id] && lastStatus[p.id]!=='done'){ const n=p.clips.filter(c=>c.status==='done').length; if (n) celebrate(n); }
-  lastStatus = now;
-}
-async function poll(){
-  clearTimeout(pollTimer);
-  try { STATE = await api('/api/state'); renderProjects(); checkCelebrate(); renderStats(); renderAI(); } catch(e){}
-  const dlSig = JSON.stringify(Object.values(STATE.downloads||{}).map(d=>[d.file,d.done,d.error]));
-  if (dlSig !== lastDl){ lastDl = dlSig; await refreshModels().catch(()=>{}); }
-  renderStatus();
-  if ($('#settings').classList.contains('on') && activeDownloads().length) renderModels();
-  const busy = STATE.projects.some(p=>p.status==='running'||p.status==='queued') || activeDownloads().length;
-  pollTimer = setTimeout(poll, busy ? 1200 : 4000);
-}
-async function refresh(){
-  [CFG, MACHINE] = await Promise.all([api('/api/config'), MACHINE ? Promise.resolve(MACHINE) : api('/api/machine')]);
-  if (!CFG.styles) CFG.styles = {};
-  STRUCTS = (await api('/api/structures')).structures;
-  await loadMusic();
-  await refreshModels(); renderAll(); renderProjects();
-}
-(async () => { await refresh(); poll(); })();
-</script>
+<div class="toast" id="toast" role="status"></div>
+<script src="/app.js"></script>
+<script src="/studio.js"></script>
 </body>
 </html>

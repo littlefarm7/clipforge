@@ -1,13 +1,10 @@
-# KERF
+# ClipForge
 
-**Corte vídeos longos em clipes que prendem. Open source, local e gratuito, escrito em Rust.**
+**Aprende como os canais de cortes trabalham e corta os seus vídeos do mesmo jeito. Open source, em Rust, roda no seu computador.**
 
-*Kerf* é o nome do espaço que a lâmina deixa ao cortar. O KERF recebe um vídeo longo (link ou arquivo)
-e entrega clipes curtos editados como os canais de cortes profissionais: cortes rápidos, legendas
-coloridas por pessoa, zoom de ênfase, telas de live montadas, memes, listas de melhores momentos e
-música de fundo. Antes se chamava ClipForge.
-
-Funciona em **Linux, Windows e macOS**. Licença [MIT](LICENSE).
+O ClipForge estuda cortes de referência, transforma o que aprendeu em **Skills** do seu canal (como escolher
+e como editar) e usa essas Skills em vídeos novos. Quem corta, enquadra, legenda e renderiza é o motor
+**KERF**, que já fazia parte do projeto.
 
 ## Downloads
 
@@ -15,63 +12,80 @@ Baixe a versão mais recente em **[Releases](https://github.com/littlefarm7/clip
 
 | Sistema | Arquivo |
 |---|---|
-| Linux x86_64 (LMDE, Mint, Ubuntu, Debian, Fedora…) | `KERF-<versão>-x86_64.AppImage` |
-| Windows 10/11 64 bits | `KERF-<versão>-windows-x64.zip` |
-| macOS com chip Apple (M1–M4) | `KERF-<versão>-macos-arm64.zip` |
-| macOS com processador Intel | `KERF-<versão>-macos-x64.zip` |
+| Linux x86_64 (LMDE, Mint, Ubuntu, Debian, Fedora…) | `ClipForge-<versão>-x86_64.AppImage` |
+| Windows 10/11 64 bits | `ClipForge-<versão>-windows-x64.zip` |
+| macOS com chip Apple (M1–M4) | `ClipForge-<versão>-macos-arm64.zip` |
+| macOS com processador Intel | `ClipForge-<versão>-macos-x64.zip` |
 
 No macOS, o app requer a versão 12 ou mais nova. A IA local precisa do macOS 13.3 ou mais novo.
 
 ### Linux
 ```bash
-chmod +x KERF-*-x86_64.AppImage
-./KERF-*-x86_64.AppImage
+chmod +x ClipForge-*-x86_64.AppImage
+./ClipForge-*-x86_64.AppImage
 ```
 
 ### Windows
 1. Extraia o `.zip` para uma pasta.
-2. Abra o `KERF.exe`.
+2. Abra o `ClipForge.exe`.
 3. Se o Windows mostrar um aviso, clique em **Mais informações → Executar assim mesmo**.
 
 ### macOS
-1. Extraia o `.zip` e mova o `KERF.app` para **Aplicativos**.
+1. Extraia o `.zip` e mova o `ClipForge.app` para **Aplicativos**.
 2. Libere o app uma vez no Terminal:
    ```bash
-   xattr -dr com.apple.quarantine /Applications/KERF.app
+   xattr -dr com.apple.quarantine /Applications/ClipForge.app
    ```
-3. Abra o KERF.
+3. Abra o ClipForge.
 
 O app não tem janela própria. A interface abre no navegador em `http://127.0.0.1:7861`. Para fechar, use o botão **Sair** na página.
 
 ## Como funciona
 
-1. **Baixa o vídeo** com o yt-dlp (YouTube, Twitch, Vimeo, X, Instagram e mais de 1000 sites) ou recebe um arquivo enviado.
-2. **Transcreve** com marcação de tempo por palavra:
-   - Local: whisper.cpp (grátis, offline).
-   - API: qualquer serviço compatível com OpenAI (Groq gratuito, OpenAI).
-3. **Escolhe os melhores trechos** e sugere um título para postar cada um:
-   - IA local: llama.cpp com um modelo GGUF baixado pelo app:
-     - **Leve:** Qwen3 4B Instruct 2507;
-     - **Equilibrado (padrão):** Gemma 4 E4B, do Google;
-     - **Máxima qualidade:** Qwen3.5 9B;
-     - opcionais: Gemma 4 12B e DeepSeek R1 0528 8B (pensa antes de responder: mais caprichado, porém mais lento).
-     A IA segue regras de editor: começa no gancho, um assunto por clipe e termina no punchline ou na risada.
-   - **Grátis na nuvem (sem chave):** usa a IA aberta do [Pollinations](https://pollinations.ai), sem
-     conta e sem chave. Com uma chave do [OpenCode Zen](https://opencode.ai/zen), os modelos grátis dele
-     também entram na lista. Quando um modelo bate o limite de uso, o mesmo pedido, com todo o contexto,
-     vai para o próximo; se todos acabarem, a IA do computador assume (se estiver instalada), ou a
-     escolha automática.
-   - API de IA: Groq, Google Gemini, OpenRouter, OpenAI, Ollama, LM Studio ou outra compatível com OpenAI.
-   - Sem IA: uma heurística simples, sem modelo.
-4. **Diretor de edição** (inspirado no [HyperFrames](https://github.com/heygen-com/hyperframes)): a IA lê
-   cada clipe e escreve uma linha do tempo de efeitos, e o KERF a renderiza:
-   - zoom rápido nas palavras fortes, com efeito sonoro;
-   - textos que saltam na tela ("30 MIL REAIS", "3 MESES");
-   - **quando a fala cita algo real** (uma pessoa, time, marca, lugar), a imagem disso aparece na tela,
-     buscada na Wikipédia.
-   Sem IA, uma versão automática destaca números e frases fortes.
-5. **Título-gancho:** o título do clipe aparece no topo nos primeiros 3–5 segundos e some.
-6. **Edita** cada clipe na **estrutura de edição** escolhida:
+### Com canal: o agente aprende o estilo
+
+1. **Crie um canal** com nicho, público, formato e identidade visual.
+2. **Adicione de 5 a 10 cortes de referência** (link ou arquivo). O app mede cortes, rostos, ritmo e
+   volume, transcreve a fala, olha os quadros e estuda o gancho, a narrativa e o final de cada um.
+3. **Crie o molde.** Saem dois Blueprints: o *editorial* (como os momentos são escolhidos) e o *de edição*
+   (legendas, cortes, zooms, inserts, volume). O que foi medido, contado e interpretado aparece separado,
+   e o que não pôde ser analisado é dito.
+4. **Aprove as Skills.** Elas são geradas dos Blueprints, com versões, validação e testes. Você pode editar,
+   testar, restaurar e tornar global.
+5. **Adicione um vídeo longo.** O agente entende a conversa inteira, levanta candidatos, relê cada um com o
+   que veio antes e depois, dá notas em 9 critérios e evita assuntos repetidos.
+6. **Revise.** Assista a cada trecho antes de renderizar; aprove, rejeite com um motivo ou ajuste o tempo.
+7. **Produza.** O diretor de edição escreve a timeline com as regras da Skill, pesquisa os inserts, o motor
+   renderiza e a inspeção confere o arquivo pronto.
+8. **O canal aprende.** Suas correções entram nas próximas escolhas e podem virar uma versão nova da Skill,
+   que só vale depois da sua aprovação.
+
+O **assistente** faz tudo isso conversando, com as mesmas funções da tela, e pede autorização antes de agir.
+
+### Corte rápido: sem canal
+
+Cole um link, escolha um dos 8 estilos do motor KERF e receba os clipes prontos.
+
+### Inteligência artificial
+
+Escolha em **Modelos de IA**. As Skills funcionam com qualquer uma:
+
+| IA | O que precisa |
+|---|---|
+| **No computador** | Nada. O app olha a memória, o processador e o disco, baixa o conjunto ideal com um clique e marca cada modelo aberto como "roda bem", "roda devagar" ou "não roda neste PC" |
+| **Claude (assinatura)** | O [Claude Code](https://code.claude.com/docs) instalado. O login é feito nele; o ClipForge não vê sua senha |
+| **OpenCode Go** | Sua assinatura. Você confirma um código no site do OpenCode |
+| **Ollama, Groq, Gemini, OpenRouter…** | O endereço e, se houver, a chave |
+| **Grátis na nuvem** | Nada, mas responde uma vez a cada 45 segundos |
+
+### Inserts
+
+Se o estilo do canal usa inserts, o agente pesquisa a imagem ou a cena certa para cada fala: na pasta
+`assets` do canal, na Wikipédia, no Wikimedia Commons e no Openverse, sem chave; e no Brave, Google, Pexels,
+Reddit e X com a sua chave da API oficial. O clipe mostra a origem e a licença de cada insert. **Confira os
+direitos antes de publicar.**
+
+### Estruturas de edição do motor KERF
 
 | Estrutura | Para que serve | O que a edição faz |
 |---|---|---|
@@ -84,62 +98,34 @@ O app não tem janela própria. A interface abre no navegador em `http://127.0.0
 | **Meme** | Momentos engraçados curtos | A IA escreve o texto do meme; caixa branca em cima e o vídeo embaixo |
 | **Top Momentos** | Compilações | Junta vários momentos, título fixo, lista numerada digitada, tela preta entre momentos |
 
-   **Quem fala fica na tela:** o KERF detecta os rostos com o YuNet (que marca os cantos da boca, mesmo
-   de perfil), mede o movimento dos lábios com a cabeça estabilizada, compara com o volume da voz e
-   analisa alguns segundos antes do clipe para já começar na pessoa certa. A câmera corta seco de rosto
-   em rosto e, se a pessoa se mexe, acompanha em linha reta. Num podcast real com duas pessoas no mesmo
-   plano, acertou quem falava em 97,5% do tempo.
+**Quem fala fica na tela:** o motor detecta os rostos com o YuNet, compara o movimento dos lábios com a voz
+e corta seco de rosto em rosto. Num podcast real com duas pessoas no mesmo plano, acertou quem falava em
+97,5% do tempo.
 
-   Em todas (menos Clássico) dá para escolher uma **música de fundo** da sua biblioteca: ela abaixa
-   sozinha quando alguém fala e termina com fade. Cada estrutura tem as próprias opções (cortar pausas,
-   reações, zoom, cor por pessoa, censura, título, cor de cinema, nome da webcam, título da lista…).
-   - Formatos 9:16, 1:1, 4:5 ou 16:9.
-   - Qualidade de Shorts profissionais: original em até 4K, 60 quadros por segundo quando o vídeo tiver,
-     compressão de alta qualidade, cores BT.709 e volume no padrão das plataformas.
-   - Marca d'água opcional com o @ do seu perfil, semitransparente.
-
-Nada sai do seu computador, a não ser que você escolha usar uma API.
+Nada sai do seu computador, a não ser que você escolha uma IA na nuvem ou uma fonte de inserts da internet.
 
 ## Primeiro uso
 
-1. Abra o KERF e clique em **Preparar o KERF**.
-   - O app vê quanta memória o computador tem e escolhe sozinho a qualidade ideal: Leve, Equilibrado ou Máxima.
-   - Os arquivos de inteligência artificial são baixados uma única vez. Depois, tudo funciona sem internet.
-   - Também dá para usar pela internet (serviço gratuito Groq) ou sem inteligência artificial.
-2. Escolha a **estrutura de edição** e ajuste as opções dela.
-3. Cole um link (ou arraste um arquivo) e clique em **Cortar ✂**. Você não precisa esperar o download terminar.
+1. Abra o ClipForge e vá em **Modelos de IA**.
+2. Clique em **Preparar a IA ideal para este PC**, ou entre com a conta Claude ou OpenCode Go.
+3. Em **Canais**, crie o seu canal e adicione as referências.
 
-O KERF cuida sozinho das partes técnicas:
-- **Baixador de vídeos:** fica sempre atualizado.
-- **Quando o YouTube pede login:** usa o login que já está no seu navegador.
-- **Memória da IA:** é ajustada ao seu computador.
-- **Se a IA falhar:** os cortes são escolhidos automaticamente e um aviso explica o motivo.
-- **Se algo der errado:** a mensagem é simples e diz o que fazer. Os detalhes técnicos ficam escondidos.
-
-## Dicas
-
-- **Para ajustar um clipe:** clique em **Ajustar**. Dá para mudar o início, o fim, o título, a estrutura e o texto do meme, e clicar em **Salvar e gerar de novo**.
-- **Para baixar tudo:** use **Baixar todos**.
-- **Música de fundo:** envie suas músicas em **Ajustes → Músicas de fundo** (ou pelo botão **Enviar** na estrutura). Use músicas que você tem direito de usar.
-- **IA em uso:** aparece sempre no topo (botão azul **IA**) e no quadro **Inteligência artificial** da área de criar. Dá para trocar ali mesmo; se o modelo não estiver no computador, ele é baixado sozinho. Cada vídeo mostra qual IA escolheu os cortes.
-- **Legendas do Clássico:** estilo, posição e tamanho em **Ajustes**.
-- **Marca d'água:** em **Ajustes → Marca d'água**, digite o @ do perfil e escolha a posição.
-- **Quem entende de tecnologia:** encontra outros serviços de IA, a memória de contexto e os argumentos do yt-dlp em **Ajustes → Opções avançadas**.
+Se só quiser cortar um vídeo, use **Corte rápido**.
 
 ### Onde ficam os dados
 
 | Sistema | Pasta |
 |---|---|
-| Linux | `~/.local/share/kerf` |
-| Windows | `%APPDATA%\kerf` |
-| macOS | `~/Library/Application Support/kerf` |
+| Linux | `~/.local/share/clipforge` |
+| Windows | `%APPDATA%\clipforge` |
+| macOS | `~/Library/Application Support/clipforge` |
 
-Quem usava o ClipForge não perde nada: na primeira vez, o KERF move as pastas antigas (projetos, modelos,
-músicas e ajustes) para as novas.
+Quem usava o KERF não perde nada: na primeira vez, o ClipForge move as pastas dele (projetos, modelos,
+músicas e ajustes) para as novas. Os projetos antigos aparecem em **Corte rápido**.
 
 Para testar uma estrutura sem a interface:
 ```bash
-kerf --estrutura VIDEO TRANSCRICAO.json ESTRUTURA INICIO FIM PASTA [MOMENTOS.json]
+clipforge --estrutura VIDEO TRANSCRICAO.json ESTRUTURA INICIO FIM PASTA [MOMENTOS.json]
 ```
 
 ## Compilar
@@ -167,19 +153,25 @@ Ao enviar uma tag `v*` para o GitHub, o workflow `.github/workflows/release.yml`
 | `src/pipeline.rs` | Fila e fluxo: baixar → transcrever → analisar → renderizar |
 | `src/transcribe.rs` | whisper.cpp local e API de transcrição |
 | `src/highlights.rs` | Seleção de trechos e títulos com IA ou heurística |
-| `src/llm.rs` | Cliente compatível com OpenAI e llama-server local |
+| `src/llm.rs` | Model Router: Claude, OpenCode Go, APIs compatíveis e llama-server local |
 | `src/structures.rs` | Catálogo das estruturas de edição e das opções de cada uma |
-| `src/director.rs` | Diretor de edição: composição de efeitos pela IA e imagens da Wikipédia |
+| `src/channels.rs`, `src/reveng.rs` | Canais, referências, medidas e Blueprints |
+| `src/skills.rs`, `src/learn.rs` | Skill Factory (versões, validação, testes) e aprendizado com as correções |
+| `src/intel.rs` | Seleção contextual: assuntos, candidatos, revisão, notas e diversificação |
+| `src/director.rs`, `src/inserts.rs` | Timeline de efeitos com as regras da Skill e pesquisa de inserts |
+| `src/inspect.rs` | Inspeção do clipe pronto |
+| `src/agent.rs`, `src/ops.rs`, `src/api.rs` | Agente, operações e rotas |
+| `src/accounts.rs`, `src/hardware.rs` | Login do Claude e do OpenCode Go; o que roda neste computador |
 | `src/yunet.rs` | Detector de rostos YuNet (marca olhos e boca) |
 | `src/edit.rs` | Motor das estruturas: trechos sem pausas, planos, zoom, layouts de live, música e volume |
 | `src/captions.rs` | Legendas de cada estrutura (frase colorida, karaokê, palavra gigante, empilhada, meme, lista) |
 | `src/render.rs` | Estrutura Clássico: ffmpeg, recortes e legendas karaokê |
-| `src/face.rs` | Detecção de rosto (rustface), quem está falando e caminho suave da câmera |
+| `src/face.rs` | Rostos, quem está falando e caminho suave da câmera |
 | `src/models.rs` | Catálogo e download de modelos |
 | `src/paths.rs` | Pastas de dados e localização das ferramentas em cada sistema |
-| `assets/index.html` | Interface (neo-brutalista) |
+| `assets/` | Interface (HTML, CSS e JavaScript, embutida no programa) |
 | `packaging/` | Scripts e arquivos dos pacotes (AppImage, Windows, macOS) |
 
 ## Contribuir
 
-Veja [CONTRIBUTING.md](CONTRIBUTING.md). Os componentes de terceiros incluídos nos pacotes e as licenças deles estão em [THIRD_PARTY.md](THIRD_PARTY.md).
+A arquitetura e os contratos entre os módulos estão em [docs/ARQUITETURA.md](docs/ARQUITETURA.md). Veja também [CONTRIBUTING.md](CONTRIBUTING.md). Os componentes de terceiros incluídos nos pacotes e as licenças deles estão em [THIRD_PARTY.md](THIRD_PARTY.md).

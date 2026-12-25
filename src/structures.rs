@@ -170,6 +170,11 @@ pub struct StyleOpts {
     pub list_title: String,
     /// Momentos por lista (Top Momentos)
     pub items: u32,
+    /// Legenda e volume definidos pela Skill de edição do canal (não vão para os ajustes)
+    #[serde(skip)]
+    pub caption: Option<crate::skills::CaptionStyle>,
+    #[serde(skip)]
+    pub lufs: Option<f64>,
 }
 
 impl Default for StyleOpts {
@@ -189,6 +194,8 @@ impl Default for StyleOpts {
             name_tag: String::new(),
             list_title: String::new(),
             items: 4,
+            caption: None,
+            lufs: None,
         }
     }
 }

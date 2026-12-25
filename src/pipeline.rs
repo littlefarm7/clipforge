@@ -1,10 +1,12 @@
 //! Fluxo completo: baixar → transcrever → escolher trechos → renderizar.
 
+use crate::channels;
+use crate::config::Config;
 use crate::highlights;
 use crate::paths;
 use crate::proc;
 use crate::render::{self, RenderJob};
-use crate::state::{App, Clip, Job};
+use crate::state::{App, Clip, Job, Project};
 use crate::transcribe::{self, Transcript};
 use anyhow::{Context, Result, bail};
 use std::path::{Path, PathBuf};
@@ -15,21 +17,29 @@ use tokio_util::sync::CancellationToken;
 pub async fn worker(app: App, mut rx: mpsc::UnboundedReceiver<Job>) {
     while let Some(job) = rx.recv().await {
         let id = match &job {
-            Job::Full(id) | Job::Clip(id, _) => id.clone(),
+            Job::Full(id) | Job::Clip(id, _) | Job::Produce(id) => id.clone(),
+            Job::Study(..) | Job::Molde(_) => {
+                run_task(&app, &job).await;
+                continue;
+            }
         };
         let cancel = app.cancel_token(&id);
         if cancel.is_cancelled() || app.get(&id).is_none() {
             continue;
         }
         let res = match &job {
-            Job::Full(id) => run_full(&app, id, &cancel).await,
             Job::Clip(id, idx) => run_clip(&app, id, *idx, &cancel).await,
+            Job::Produce(id) => run_produce(&app, id, &cancel).await,
+            _ => run_full(&app, &id, &cancel).await,
         };
         let cancelled = cancel.is_cancelled();
         match res {
             Ok(()) => app.update(&id, true, |p| {
-                p.status = "done".into();
-                p.stage = "Concluído".into();
+                // Projetos de canal param na revisão dos cortes
+                if p.status != "review" {
+                    p.status = "done".into();
+                    p.stage = "Concluído".into();
+                }
                 p.progress = 1.0;
                 p.error = None;
             }),
@@ -58,6 +68,144 @@ pub async fn worker(app: App, mut rx: mpsc::UnboundedReceiver<Job>) {
         }
         app.cancels.lock().unwrap().remove(&id);
     }
+}
+
+pub fn task_key(job: &Job) -> String {
+    match job {
+        Job::Study(c, r) => format!("ref-{c}-{r}"),
+        Job::Molde(c) => format!("molde-{c}"),
+        Job::Full(id) | Job::Clip(id, _) | Job::Produce(id) => id.clone(),
+    }
+}
+
+/// Trabalhos dos canais que não são projetos: estudo de referência e criação do molde.
+async fn run_task(app: &App, job: &Job) {
+    let key = task_key(job);
+    let cancel = app.cancel_token(&key);
+    if cancel.is_cancelled() {
+        return;
+    }
+    app.task(&key, |t| {
+        t.status = "running".into();
+        t.error = None;
+    });
+    let report = |s: &str, p: f32| {
+        app.task(&key, |t| {
+            t.stage = s.into();
+            t.progress = p;
+        })
+    };
+    let res = match job {
+        Job::Study(c, r) => {
+            let res = study(app, c, r, &cancel, &report).await;
+            if let Err(e) = &res
+                && let Ok(mut x) = channels::reference(c, r)
+            {
+                x.status = "error".into();
+                x.error = Some(if cancel.is_cancelled() {
+                    "Cancelado.".into()
+                } else {
+                    crate::friendly::error(&format!("{e:#}"))
+                });
+                let _ = channels::save_reference(c, &x);
+            }
+            res
+        }
+        Job::Molde(c) => {
+            let r = crate::reveng::blueprints(&app.config(), c, &cancel, &report).await;
+            r.and_then(|_| crate::skills::from_blueprints(c).map(|_| ()))
+        }
+        _ => Ok(()),
+    };
+    let cancelled = cancel.is_cancelled();
+    app.task(&key, |t| {
+        t.progress = 1.0;
+        t.status = match &res {
+            Ok(()) => "done",
+            Err(_) if cancelled => "cancelled",
+            Err(_) => "error",
+        }
+        .into();
+        if let Err(e) = &res {
+            eprintln!("[{key}] erro: {e:#}");
+            t.error = (!cancelled).then(|| format!("{e:#}"));
+        }
+    });
+    app.cancels.lock().unwrap().remove(&key);
+}
+
+async fn study(
+    app: &App,
+    channel: &str,
+    id: &str,
+    cancel: &CancellationToken,
+    report: &(dyn Fn(&str, f32) + Sync),
+) -> Result<()> {
+    let cfg = app.config();
+    let mut r = channels::reference(channel, id)?;
+    r.status = "running".into();
+    channels::save_reference(channel, &r)?;
+    let dir = channels::ref_dir(channel, id)?;
+    let src = match find_source(&dir) {
+        Some(s) => s,
+        None => {
+            if !r.source.starts_with("http") {
+                bail!("o arquivo da referência não foi encontrado");
+            }
+            let (p, title) = download(&cfg, &r.source, &dir, cancel, report).await?;
+            if let Some(t) = title {
+                r.title = t;
+                channels::save_reference(channel, &r)?;
+            }
+            p
+        }
+    };
+    if cfg.stt_provider != "api" {
+        crate::models::ensure(app, "whisper", &cfg.whisper_model, cancel, |p| {
+            report("Preparando a transcrição", p)
+        })
+        .await?;
+    }
+    crate::reveng::run(&cfg, channel, id, &src, cancel, report).await?;
+    Ok(())
+}
+
+/// Ajustes do projeto: os do app mais as Skills e a identidade do canal.
+pub fn project_config(app: &App, p: &Project) -> Result<(Config, Option<ChannelSkills>)> {
+    let mut cfg = app.config();
+    if p.channel.is_empty() {
+        return Ok((cfg, None));
+    }
+    let ch = channels::get(&p.channel)?;
+    let (a, ep, b, vp) = crate::skills::for_channel(&ch)?;
+    cfg.structure = vp.structure.clone();
+    cfg.aspect = vp.aspect.clone();
+    cfg.hook_title = vp.hook_title;
+    cfg.director = true;
+    cfg.min_len = ep.min_len;
+    cfg.max_len = ep.max_len;
+    if !ch.identity.handle.is_empty() {
+        cfg.watermark = ch.identity.handle.clone();
+    }
+    cfg.skill = Some(vp);
+    let used = vec![
+        format!("{} v{}", a.name, a.version),
+        format!("{} v{}", b.name, b.version),
+    ];
+    Ok((
+        cfg,
+        Some(ChannelSkills {
+            channel: ch,
+            editorial: ep,
+            used,
+        }),
+    ))
+}
+
+pub struct ChannelSkills {
+    pub channel: channels::Channel,
+    pub editorial: crate::skills::EditorialParams,
+    pub used: Vec<String>,
 }
 
 fn stage(app: &App, id: &str, stage: &str, progress: f32) {
@@ -191,13 +339,13 @@ fn looks_outdated(msg: &str) -> bool {
 /// Baixa o vídeo e resolve sozinho os problemas mais comuns:
 /// atualiza o yt-dlp quando o site mudou e usa o login do navegador quando o site pede.
 async fn download(
-    app: &App,
-    id: &str,
+    cfg: &Config,
     url: &str,
     dir: &Path,
     cancel: &CancellationToken,
-) -> Result<PathBuf> {
-    let first = match download_once(app, id, url, dir, cancel, &[]).await {
+    report: &(dyn Fn(&str, f32) + Sync),
+) -> Result<(PathBuf, Option<String>)> {
+    let first = match download_once(cfg, url, dir, cancel, report, &[]).await {
         Ok(p) => return Ok(p),
         Err(e) => e,
     };
@@ -206,9 +354,9 @@ async fn download(
     }
     let mut msg = format!("{first:#}");
     if looks_outdated(&msg) && !needs_login(&msg) {
-        stage(app, id, "Atualizando o baixador de vídeos", 0.0);
+        report("Atualizando o baixador de vídeos", 0.0);
         if update_ytdlp().await.is_ok() {
-            match download_once(app, id, url, dir, cancel, &[]).await {
+            match download_once(cfg, url, dir, cancel, report, &[]).await {
                 Ok(p) => return Ok(p),
                 Err(e) => msg = format!("{e:#}"),
             }
@@ -221,13 +369,13 @@ async fn download(
             if cancel.is_cancelled() {
                 break;
             }
-            stage(app, id, "Usando o login do seu navegador", 0.0);
+            report("Usando o login do seu navegador", 0.0);
             if let Ok(p) = download_once(
-                app,
-                id,
+                cfg,
                 url,
                 dir,
                 cancel,
+                report,
                 &["--cookies-from-browser", browser],
             )
             .await
@@ -240,15 +388,14 @@ async fn download(
 }
 
 async fn download_once(
-    app: &App,
-    id: &str,
+    cfg: &Config,
     url: &str,
     dir: &Path,
     cancel: &CancellationToken,
+    report: &(dyn Fn(&str, f32) + Sync),
     extra: &[&str],
-) -> Result<PathBuf> {
-    stage(app, id, "Baixando vídeo", 0.0);
-    let cfg = app.config();
+) -> Result<(PathBuf, Option<String>)> {
+    report("Baixando vídeo", 0.0);
     // Para clipes verticais/quadrados o vídeo é recortado: baixar em resolução maior
     // (até 4K) deixa o recorte nítido em vez de ampliado.
     let height = match (cfg.quality.as_str(), cfg.aspect.as_str()) {
@@ -307,26 +454,26 @@ async fn download_once(
                 } else {
                     "Baixando áudio"
                 };
-                stage(app, id, label, pct);
+                report(label, pct);
             }
         } else if line.starts_with("[Merger]") {
-            stage(app, id, "Juntando áudio e vídeo", 1.0);
+            report("Juntando áudio e vídeo", 1.0);
         }
     })
     .await
     .context("não foi possível baixar o vídeo (yt-dlp)")?;
-    if let Ok(s) = std::fs::read_to_string(dir.join("source.info.json"))
-        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&s)
-        && let Some(t) = v["title"].as_str()
-    {
-        let t = t.to_string();
-        app.update(id, true, |p| p.title = t);
-    }
-    find_source(dir).context("arquivo baixado não encontrado")
+    let title = std::fs::read_to_string(dir.join("source.info.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v["title"].as_str().map(String::from));
+    Ok((
+        find_source(dir).context("arquivo baixado não encontrado")?,
+        title,
+    ))
 }
 
 async fn run_full(app: &App, id: &str, cancel: &CancellationToken) -> Result<()> {
-    let cfg = app.config();
+    let (cfg, skills) = project_config(app, &app.get(id).context("projeto não existe")?)?;
     let dir = App::project_dir(id);
     tokio::fs::create_dir_all(&dir).await?;
     app.update(id, true, |p| {
@@ -342,7 +489,14 @@ async fn run_full(app: &App, id: &str, cancel: &CancellationToken) -> Result<()>
         Some(s) => s,
         None => {
             if project.source.starts_with("http://") || project.source.starts_with("https://") {
-                download(app, id, &project.source, &dir, cancel).await?
+                let (p, title) = download(&cfg, &project.source, &dir, cancel, &|s, p| {
+                    stage(app, id, s, p)
+                })
+                .await?;
+                if let Some(t) = title {
+                    app.update(id, true, |p| p.title = t);
+                }
+                p
             } else {
                 bail!("arquivo de vídeo de origem não encontrado");
             }
@@ -417,6 +571,19 @@ async fn run_full(app: &App, id: &str, cancel: &CancellationToken) -> Result<()>
         _ => "Sem IA (escolha automática)".to_string(),
     };
     app.update(id, true, |p| p.ai_model = ai_name);
+    if let Some(sk) = &skills {
+        return pick_moments(
+            app,
+            id,
+            &cfg,
+            sk,
+            &transcript,
+            info.duration,
+            ai_notice,
+            cancel,
+        )
+        .await;
+    }
     // Estrutura de edição do projeto: muda a duração dos trechos e o pedido à IA
     let structure = if project.structure.is_empty() {
         cfg.structure.clone()
@@ -502,42 +669,7 @@ sem repetir conteúdo. Para ter mais clipes, escolha uma duração mais curta.",
     // Diretor de edição: a IA compõe os efeitos de cada clipe (menos no Clássico)
     let mut clips = clips;
     if cfg.director && structure != "classic" {
-        stage(app, id, "Planejando a edição", 0.0);
-        // Modelos que sempre raciocinam (DeepSeek R1) levariam muitos minutos por clipe no
-        // computador: a edição usa a composição automática, que é instantânea
-        let slow_thinker =
-            cfg.llm_provider == "local" && crate::llm::always_thinks(&cfg.llm_local_model);
-        let llm = if cfg.llm_provider == "none" || slow_thinker {
-            None
-        } else {
-            crate::llm::Llm::from_config(&cfg, cancel)
-                .await
-                .ok()
-                .flatten()
-        };
-        let total = clips.len().max(1);
-        for (i, c) in clips.iter_mut().enumerate() {
-            if cancel.is_cancelled() {
-                bail!("Cancelado");
-            }
-            let ranges: Vec<(f64, f64)> = if c.items.is_empty() {
-                vec![(c.start, c.end)]
-            } else {
-                c.items.iter().map(|m| (m.start, m.end)).collect()
-            };
-            let mut beats = Vec::new();
-            for (a, b) in ranges {
-                beats.extend(crate::director::compose(llm.as_ref(), &transcript, a, b).await);
-            }
-            crate::director::fetch_images(&mut beats, &dir, &c.name).await;
-            c.beats = beats;
-            stage(
-                app,
-                id,
-                "Planejando a edição",
-                (i + 1) as f32 / total as f32,
-            );
-        }
+        plan_edits(app, id, &cfg, &mut clips, &transcript, &dir, cancel).await?;
     }
     app.update(id, true, |p| {
         p.clips = clips;
@@ -563,6 +695,212 @@ sem repetir conteúdo. Para ter mais clipes, escolha uma duração mais curta.",
         .await?;
     }
     Ok(())
+}
+
+/// O diretor de edição escreve a timeline dos clipes que ainda não têm uma.
+async fn plan_edits(
+    app: &App,
+    id: &str,
+    cfg: &Config,
+    clips: &mut [Clip],
+    transcript: &Transcript,
+    dir: &Path,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    stage(app, id, "Planejando a edição", 0.0);
+    // Modelos que sempre raciocinam (DeepSeek R1) levariam muitos minutos por clipe no
+    // computador: a edição usa a composição automática, que é instantânea
+    let slow = cfg.llm_provider == "local" && crate::llm::always_thinks(&cfg.llm_local_model);
+    let llm = if cfg.llm_provider == "none" || slow {
+        None
+    } else {
+        crate::llm::Llm::from_config(cfg, cancel)
+            .await
+            .ok()
+            .flatten()
+    };
+    let assets = app
+        .get(id)
+        .and_then(|p| channels::dir(&p.channel).ok())
+        .map(|d| d.join("assets"));
+    let total = clips.len().max(1);
+    for (i, c) in clips.iter_mut().enumerate() {
+        if cancel.is_cancelled() {
+            bail!("Cancelado");
+        }
+        let ranges: Vec<(f64, f64)> = if c.items.is_empty() {
+            vec![(c.start, c.end)]
+        } else {
+            c.items.iter().map(|m| (m.start, m.end)).collect()
+        };
+        let mut beats = Vec::new();
+        for (a, b) in ranges {
+            let style = cfg.skill.as_ref();
+            let (x, by) = crate::director::compose(llm.as_ref(), transcript, a, b, style).await;
+            c.planned_by = by.into();
+            beats.extend(x);
+        }
+        stage(
+            app,
+            id,
+            "Pesquisando inserts",
+            (i as f32 + 0.5) / total as f32,
+        );
+        crate::director::fetch_inserts(
+            &mut beats,
+            llm.as_ref(),
+            cfg,
+            transcript,
+            assets.as_deref(),
+            dir,
+            &c.name,
+        )
+        .await;
+        c.beats = beats;
+        stage(
+            app,
+            id,
+            "Planejando a edição",
+            (i + 1) as f32 / total as f32,
+        );
+    }
+    Ok(())
+}
+
+/// Projeto de canal, primeira parte: encontra e avalia os cortes, e para na revisão.
+#[allow(clippy::too_many_arguments)]
+async fn pick_moments(
+    app: &App,
+    id: &str,
+    cfg: &Config,
+    sk: &ChannelSkills,
+    transcript: &Transcript,
+    duration: f64,
+    notice: Option<String>,
+    cancel: &CancellationToken,
+) -> Result<()> {
+    let found = crate::intel::find(
+        cfg,
+        &sk.channel,
+        &sk.editorial,
+        transcript,
+        duration,
+        &crate::learn::evidence(&sk.channel.id),
+        cancel,
+        &|s, p| stage(app, id, s, p),
+    )
+    .await?;
+    if found.candidates.is_empty() {
+        bail!("nenhum trecho adequado foi encontrado (tente diminuir a duração mínima)");
+    }
+    let dir = App::project_dir(id);
+    channels::write_json(&dir.join("topics.json"), &found.topics)?;
+    channels::write_json(&dir.join("candidates.json"), &found.candidates)?;
+    let n = found.candidates.iter().filter(|c| c.recommended).count();
+    app.update(id, true, |p| {
+        p.candidates = found.candidates;
+        p.notice = notice.or(found.notice);
+        p.skills = sk.used.clone();
+        p.structure = cfg.structure.clone();
+        p.status = "review".into();
+        p.stage = "Esperando a sua revisão".into();
+    });
+    channels::log(
+        &sk.channel.id,
+        "analise",
+        serde_json::json!({"projeto": id, "recomendados": n, "skills": sk.used}),
+    );
+    Ok(())
+}
+
+/// Projeto de canal, segunda parte: produz os cortes aprovados que ainda não têm clipe.
+async fn run_produce(app: &App, id: &str, cancel: &CancellationToken) -> Result<()> {
+    let project = app.get(id).context("projeto não existe")?;
+    let (cfg, _) = project_config(app, &project)?;
+    let dir = App::project_dir(id);
+    app.update(id, true, |p| {
+        p.status = "running".into();
+        p.error = None;
+        p.error_detail = None;
+    });
+    let src = find_source(&dir).context("vídeo de origem não encontrado")?;
+    let info = proc::probe(&src).await?;
+    let transcript: Transcript =
+        channels::read_json(&dir.join("transcript.json")).context("transcrição não encontrada")?;
+    let have: Vec<(f64, f64)> = project.clips.iter().map(|c| (c.start, c.end)).collect();
+    let next = project.clips.iter().map(|c| c.index + 1).max().unwrap_or(0);
+    let mut clips: Vec<Clip> = project
+        .candidates
+        .iter()
+        .filter(|c| c.decision == "approved")
+        .filter(|c| {
+            !have
+                .iter()
+                .any(|h| (h.0 - c.start).abs() < 0.05 && (h.1 - c.end).abs() < 0.05)
+        })
+        .enumerate()
+        .map(|(i, c)| Clip {
+            index: next + i as u32,
+            name: format!("clip_{:02}", next as usize + i + 1),
+            start: c.start,
+            end: c.end,
+            title: c.title.clone(),
+            score: c.score,
+            reason: c.reason.clone(),
+            text: transcript.text_between(c.start, c.end),
+            context: c.title.clone(),
+            status: "pending".into(),
+            ..Default::default()
+        })
+        .collect();
+    if clips.is_empty() {
+        bail!("aprove pelo menos um corte novo para produzir");
+    }
+    plan_edits(app, id, &cfg, &mut clips, &transcript, &dir, cancel).await?;
+    let todo: Vec<u32> = clips.iter().map(|c| c.index).collect();
+    app.update(id, true, |p| p.clips.extend(clips));
+    let n = todo.len();
+    for (i, idx) in todo.into_iter().enumerate() {
+        if cancel.is_cancelled() {
+            bail!("Cancelado");
+        }
+        render_one(
+            app,
+            id,
+            idx,
+            &src,
+            &info,
+            &transcript,
+            &dir,
+            cancel,
+            Some((i, n)),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+/// Guarda cada versão do clipe com a timeline e a inspeção: `clips/<clipe>/v<N>/`.
+fn archive(dir: &Path, clip: &Clip, project: &Project) -> Result<()> {
+    let v = dir
+        .join("clips")
+        .join(&clip.name)
+        .join(format!("v{}", clip.rev));
+    std::fs::create_dir_all(&v)?;
+    let (from, to) = (dir.join(format!("{}.mp4", clip.name)), v.join("clip.mp4"));
+    let _ = std::fs::remove_file(&to);
+    // Atalho físico: a versão guardada não ocupa espaço em dobro
+    if std::fs::hard_link(&from, &to).is_err() {
+        std::fs::copy(&from, &to)?;
+    }
+    channels::write_json(
+        &v.join("clip.json"),
+        &serde_json::json!({
+            "titulo": clip.title, "inicio": clip.start, "fim": clip.end, "nota": clip.score,
+            "skills": project.skills, "timeline": {"versao": 1, "por": clip.planned_by, "efeitos": clip.beats},
+            "enquadramento": clip.framing_desc, "inspecao": clip.inspection,
+        }),
+    )
 }
 
 /// Monta as listas do Top Momentos: os melhores momentos são distribuídos entre as listas
@@ -627,7 +965,8 @@ async fn render_one(
     cancel: &CancellationToken,
     batch: Option<(usize, usize)>,
 ) -> Result<()> {
-    let cfg = app.config();
+    let project = app.get(id).context("projeto não existe")?;
+    let (mut cfg, _) = project_config(app, &project)?;
     let clip = app
         .get(id)
         .and_then(|p| p.clips.into_iter().find(|c| c.index == idx))
@@ -661,28 +1000,110 @@ async fn render_one(
         .find(|s| crate::structures::info(s).is_some())
         .unwrap_or("classic")
         .to_string();
-    let job = RenderJob {
-        cfg: &cfg,
-        src,
-        info,
-        transcript,
-        work: dir,
-        name: &clip.name,
-        start: clip.start,
-        end: clip.end,
-        framing: &clip.framing,
-        structure: &structure,
-        clip: &clip,
-    };
-    let res = render::render(job, cancel, |pr| {
-        set_clip(&|c| c.progress = pr);
-        let total = match batch {
-            Some((i, n)) => (i as f32 + pr) / n as f32,
-            None => pr,
+    // Uma timeline inválida não chega ao motor
+    let bad = crate::director::validate(&clip.beats, clip.start, clip.end, None)
+        .into_iter()
+        .any(|e| !e.contains("o molde permite"));
+    let mut clip = clip;
+    if bad {
+        clip.beats
+            .retain(|b| b.t >= clip.start && b.t < clip.end && !b.image.contains(['/', '\\']));
+    }
+    let mp4 = dir.join(format!("{}.mp4", clip.name));
+    let mut corrected = String::new();
+    let mut inspection = None;
+    let mut res = Ok(String::new());
+    for round in 0..2 {
+        // A versão anterior continua guardada em clips/: o motor escreve num arquivo novo
+        let _ = tokio::fs::remove_file(&mp4).await;
+        let job = RenderJob {
+            cfg: &cfg,
+            src,
+            info,
+            transcript,
+            work: dir,
+            name: &clip.name,
+            start: clip.start,
+            end: clip.end,
+            framing: &clip.framing,
+            structure: &structure,
+            clip: &clip,
         };
-        stage(app, id, &label, total);
-    })
-    .await;
+        res = render::render(job, cancel, |pr| {
+            set_clip(&|c| c.progress = pr);
+            let total = match batch {
+                Some((i, n)) => (i as f32 + pr) / n as f32,
+                None => pr,
+            };
+            stage(app, id, &label, total);
+        })
+        .await;
+        if res.is_err() {
+            break;
+        }
+        stage(app, id, "Inspecionando o clipe", 1.0);
+        let (w, h) = cfg.out_size();
+        let lufs = (structure != "classic").then(|| {
+            cfg.style(&structure)
+                .lufs
+                .unwrap_or_else(|| crate::structures::loudness(&structure))
+        });
+        let seen = crate::inspect::run(
+            dir,
+            &clip.name,
+            crate::inspect::Expect {
+                w,
+                h,
+                lufs,
+                beats: &clip.beats,
+                style: cfg.skill.as_ref(),
+                designed: !info.has_video
+                    || matches!(
+                        structure.as_str(),
+                        "top" | "meme" | "react_split" | "react_destaque"
+                    ),
+            },
+            cancel,
+        )
+        .await;
+        match seen {
+            Ok(i) => {
+                let fix = crate::inspect::wanted_fix(&i);
+                inspection = Some(i);
+                match fix.filter(|_| round == 0) {
+                    Some(f) => {
+                        if f == "simplificar" {
+                            // Menos movimento de câmera: sem zooms de ênfase nem reações
+                            let mut st = cfg.style(&structure);
+                            st.emphasis_zoom = false;
+                            st.reactions = false;
+                            if let Some(sk) = cfg.skill.as_mut() {
+                                sk.emphasis_zoom = false;
+                                sk.reactions = false;
+                            }
+                            cfg.styles.insert(structure.clone(), st);
+                            clip.beats.retain(|b| b.kind != "punch");
+                            corrected = "O app tirou os zooms e refez o clipe.".into();
+                        } else {
+                            corrected = "O app refez o clipe.".into();
+                        }
+                    }
+                    None => break,
+                }
+            }
+            Err(e) => {
+                if cancel.is_cancelled() {
+                    res = Err(e);
+                } else {
+                    eprintln!("[{id}] inspeção não concluída: {e:#}");
+                }
+                break;
+            }
+        }
+    }
+    if let Some(i) = inspection.as_mut() {
+        i.corrected = corrected;
+    }
     match res {
         Ok(desc) => {
             app.update(id, true, |p| {
@@ -691,8 +1112,17 @@ async fn render_one(
                     c.progress = 1.0;
                     c.rev += 1;
                     c.framing_desc = desc;
+                    c.beats = clip.beats.clone();
+                    c.inspection = inspection;
+                    c.finished = crate::state::now();
                 }
             });
+            if let Some(p) = app.get(id)
+                && let Some(c) = p.clips.iter().find(|c| c.index == idx)
+                && let Err(e) = archive(dir, c, &p)
+            {
+                eprintln!("[{id}] a versão do clipe não foi guardada: {e:#}");
+            }
             Ok(())
         }
         Err(e) => {

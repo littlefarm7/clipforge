@@ -9,36 +9,54 @@ fn home() -> PathBuf {
 pub fn data_dir() -> PathBuf {
     dirs::data_dir()
         .unwrap_or_else(|| home().join(".local/share"))
-        .join("kerf")
+        .join("clipforge")
 }
 
-/// O app se chamava ClipForge: na primeira vez, as pastas antigas (projetos, modelos e
-/// ajustes) passam a ser do KERF.
-pub fn migrate_old_dirs() {
-    let pairs = [
-        (
-            dirs::data_dir().unwrap_or_else(|| home().join(".local/share")),
-            "clipforge",
-            "kerf",
-        ),
-        (
-            dirs::config_dir().unwrap_or_else(|| home().join(".config")),
-            "clipforge",
-            "kerf",
-        ),
-    ];
-    for (base, old, new) in pairs {
-        let (o, n) = (base.join(old), base.join(new));
+/// Uma versão antiga (KERF) ainda está aberta: as pastas não podem ser movidas agora.
+fn old_app_running(old_data: &Path) -> bool {
+    std::fs::read_to_string(old_data.join("port"))
+        .ok()
+        .and_then(|s| s.trim().parse::<u16>().ok())
+        .is_some_and(|port| {
+            std::net::TcpStream::connect_timeout(
+                &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+                std::time::Duration::from_millis(400),
+            )
+            .is_ok()
+        })
+}
+
+/// O app se chamou KERF por um tempo: na primeira vez, as pastas dele (projetos, modelos e
+/// ajustes) voltam a ser do ClipForge. Nada é movido se as pastas novas já existirem.
+pub fn migrate_old_dirs() -> anyhow::Result<()> {
+    let data = dirs::data_dir().unwrap_or_else(|| home().join(".local/share"));
+    let conf = dirs::config_dir().unwrap_or_else(|| home().join(".config"));
+    if data.join("kerf").is_dir() && !data.join("clipforge").exists() {
+        anyhow::ensure!(
+            !old_app_running(&data.join("kerf")),
+            "o KERF (versão antiga) ainda está aberto; feche-o e abra o ClipForge de novo"
+        );
+    }
+    for base in [data, conf] {
+        let (o, n) = (base.join("kerf"), base.join("clipforge"));
         if o.is_dir() && !n.exists() {
-            let _ = std::fs::rename(&o, &n);
+            std::fs::rename(&o, &n)?;
         }
     }
+    Ok(())
+}
+
+/// Lê uma variável do app: `CLIPFORGE_<nome>` ou, por compatibilidade, `KERF_<nome>`.
+pub fn env(name: &str) -> Option<String> {
+    std::env::var(format!("CLIPFORGE_{name}"))
+        .or_else(|_| std::env::var(format!("KERF_{name}")))
+        .ok()
 }
 
 pub fn config_path() -> PathBuf {
     dirs::config_dir()
         .unwrap_or_else(|| home().join(".config"))
-        .join("kerf")
+        .join("clipforge")
         .join("config.json")
 }
 
@@ -46,12 +64,28 @@ pub fn projects_dir() -> PathBuf {
     data_dir().join("projects")
 }
 
+/// Pasta dos modelos escolhida pela pessoa (vazia = a do app).
+static MODELS_ROOT: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(None);
+
+pub fn set_models_root(dir: &str) {
+    let d = dir.trim();
+    *MODELS_ROOT.write().unwrap() = (!d.is_empty()).then(|| PathBuf::from(d));
+}
+
+pub fn models_root() -> PathBuf {
+    MODELS_ROOT
+        .read()
+        .unwrap()
+        .clone()
+        .unwrap_or_else(|| data_dir().join("models"))
+}
+
 pub fn whisper_models_dir() -> PathBuf {
-    data_dir().join("models").join("whisper")
+    models_root().join("whisper")
 }
 
 pub fn llm_models_dir() -> PathBuf {
-    data_dir().join("models").join("llm")
+    models_root().join("llm")
 }
 
 /// Pasta gravável com cópias de ferramentas que o usuário pode atualizar (yt-dlp).
@@ -70,7 +104,7 @@ pub fn fonts_dir() -> PathBuf {
 
 /// Pasta com os binários embutidos (AppImage: definida pelo AppRun; Windows/macOS: pasta do executável).
 pub fn bundled_bin_dir() -> Option<PathBuf> {
-    if let Ok(d) = std::env::var("KERF_BIN_DIR").or_else(|_| std::env::var("CLIPFORGE_BIN_DIR")) {
+    if let Some(d) = env("BIN_DIR") {
         return Some(PathBuf::from(d));
     }
     std::env::current_exe()

@@ -3,6 +3,7 @@
 use crate::config::Config;
 use crate::paths;
 use anyhow::{Context, Result, bail};
+use base64::Engine as _;
 use serde_json::json;
 use std::time::Duration;
 use tokio::process::Child;
@@ -43,34 +44,11 @@ fn is_context_overflow(body: &str) -> bool {
             && (b.contains("exceed") || b.contains("too long") || b.contains("maximum")))
 }
 
-/// Endereço do OpenCode Zen (compatível com OpenAI).
-pub const OPENCODE_BASE: &str = "https://opencode.ai/zen/v1";
-
-/// Endereço do OpenCode (pode ser trocado por KERF_OPENCODE_BASE para testes).
-fn opencode_base() -> String {
-    std::env::var("KERF_OPENCODE_BASE").unwrap_or_else(|_| OPENCODE_BASE.to_string())
-}
-
-/// Modelos gratuitos do OpenCode Zen em ordem de preferência, usados quando a lista
-/// online não pode ser lida. A lista real é lida de /models na hora.
-const OPENCODE_FREE: &[&str] = &[
-    "big-pickle",
-    "deepseek-v4.1-flash-free",
-    "mimo-v2.6-flash-free",
-    "nemotron-3.5-super-vl-free",
-    "iceman-free",
-    "flint-40b-free",
-    "jev-1.13-free",
-    "hy4-flash-free",
-    "nemotron-3.5-lightning-free",
-    "seaglass-alpha-free",
-];
-
 /// Pollinations: IA grátis e aberta, sem conta e sem chave, feita para apps usarem.
 pub const POLLINATIONS_BASE: &str = "https://text.pollinations.ai/openai";
 
 fn pollinations_base() -> String {
-    std::env::var("KERF_POLLINATIONS_BASE").unwrap_or_else(|_| POLLINATIONS_BASE.to_string())
+    crate::paths::env("POLLINATIONS_BASE").unwrap_or_else(|| POLLINATIONS_BASE.to_string())
 }
 
 /// Modelos do Pollinations liberados sem chave (lidos na hora; esta é a reserva).
@@ -86,6 +64,8 @@ pub struct Route {
     label: String,
     /// Serviço sem chave com limite por minuto: espera um pouco antes de trocar
     patient: bool,
+    /// Identificador da conversa (o plano Go do OpenCode exige)
+    session: String,
 }
 
 /// Último modelo do OpenCode que respondeu (para mostrar no projeto).
@@ -156,26 +136,10 @@ async fn pollinations_models(client: &reqwest::Client) -> Vec<String> {
     out
 }
 
-/// Todos os modelos grátis na nuvem, na ordem em que são tentados. Sem chave do
-/// OpenCode, o Pollinations vem primeiro (não pede chave); com chave, o OpenCode.
-async fn free_chain(cfg: &Config, client: &reqwest::Client) -> Vec<Route> {
-    let key = cfg.opencode_key.trim();
-    let oc: Vec<Route> = opencode_chain(cfg, client)
-        .await
-        .into_iter()
-        .map(|m| Route {
-            base: opencode_base(),
-            key: if key.is_empty() {
-                "public".into()
-            } else {
-                key.into()
-            },
-            label: format!("OpenCode · {m}"),
-            model: m,
-            patient: false,
-        })
-        .collect();
-    let pol: Vec<Route> = pollinations_models(client)
+/// Modelos grátis na nuvem que aceitam qualquer aplicativo sem chave. Os do OpenCode não
+/// entram: o serviço só os libera dentro do próprio OpenCode.
+async fn free_chain(client: &reqwest::Client) -> Vec<Route> {
+    pollinations_models(client)
         .await
         .into_iter()
         .map(|m| Route {
@@ -184,55 +148,9 @@ async fn free_chain(cfg: &Config, client: &reqwest::Client) -> Vec<Route> {
             label: format!("Pollinations · {m}"),
             model: m,
             patient: true,
+            session: String::new(),
         })
-        .collect();
-    if key.is_empty() {
-        pol.into_iter().chain(oc).collect()
-    } else {
-        oc.into_iter().chain(pol).collect()
-    }
-}
-
-/// Lista de modelos do OpenCode: a escolhida pela pessoa, ou os gratuitos disponíveis agora.
-async fn opencode_chain(cfg: &Config, client: &reqwest::Client) -> Vec<String> {
-    let mine: Vec<String> = cfg
-        .opencode_models
-        .split([',', '\n', ' '])
-        .map(|m| m.trim().to_string())
-        .filter(|m| !m.is_empty())
-        .collect();
-    if !mine.is_empty() {
-        return mine;
-    }
-    let mut free: Vec<String> = Vec::new();
-    if let Ok(r) = client
-        .get(format!("{}/models", opencode_base()))
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        && let Ok(v) = r.json::<serde_json::Value>().await
-        && let Some(list) = v["data"].as_array().or_else(|| v.as_array())
-    {
-        let ids: Vec<String> = list
-            .iter()
-            .filter_map(|m| m["id"].as_str().map(String::from))
-            .collect();
-        // Os conhecidos primeiro (na ordem de preferência), depois os novos gratuitos
-        for k in OPENCODE_FREE {
-            if ids.iter().any(|i| i == k) {
-                free.push(k.to_string());
-            }
-        }
-        for i in ids {
-            if i.ends_with("-free") && !free.contains(&i) {
-                free.push(i);
-            }
-        }
-    }
-    if free.is_empty() {
-        free = OPENCODE_FREE.iter().map(|s| s.to_string()).collect();
-    }
-    free
+        .collect()
 }
 
 pub struct Llm {
@@ -248,6 +166,12 @@ pub struct Llm {
     /// Ajustes (para ligar a IA local de reserva)
     cfg: Option<Config>,
     client: reqwest::Client,
+    /// Claude pela assinatura: modelo pedido ao Claude Code
+    claude: Option<String>,
+    /// OpenCode Go: chave do Console (vazia = login na conta)
+    go_key: Option<String>,
+    /// O modelo enxerga imagens
+    pub vision: bool,
     /// Mantém o llama-server vivo enquanto o cliente existir.
     _server: Option<Child>,
     pub is_local: bool,
@@ -260,50 +184,91 @@ pub struct Llm {
 }
 
 impl Llm {
+    /// Cliente para um servidor compatível com OpenAI.
+    fn http(base: &str, key: &str, model: &str, cfg: &Config) -> Llm {
+        Llm {
+            base: base.trim().trim_end_matches('/').to_string(),
+            key: key.trim().to_string(),
+            model: model.trim().to_string(),
+            chain: vec![],
+            current: Default::default(),
+            fallback: Default::default(),
+            cfg: Some(cfg.clone()),
+            client: crate::models::http_client(),
+            claude: None,
+            go_key: None,
+            vision: true,
+            _server: None,
+            is_local: false,
+            resp_tokens: LOCAL_RESPONSE_TOKENS,
+            ctx: 0,
+            root: None,
+        }
+    }
+
+    /// Model Router: abre a IA escolhida pela pessoa. As Skills e o agente usam só esta
+    /// função, por isso funcionam com qualquer provedor.
     pub async fn from_config(cfg: &Config, cancel: &CancellationToken) -> Result<Option<Llm>> {
-        match cfg.llm_provider.as_str() {
+        Ok(Some(match cfg.llm_provider.as_str() {
             "api" => {
                 if cfg.llm_api_base.trim().is_empty() || cfg.llm_api_model.trim().is_empty() {
                     bail!("Configure o endereço e o modelo da API de IA.");
                 }
-                Ok(Some(Llm {
-                    base: cfg.llm_api_base.trim().trim_end_matches('/').to_string(),
-                    key: cfg.llm_api_key.trim().to_string(),
-                    model: cfg.llm_api_model.trim().to_string(),
-                    chain: vec![],
-                    current: Default::default(),
-                    fallback: Default::default(),
-                    cfg: None,
-                    client: crate::models::http_client(),
-                    _server: None,
-                    is_local: false,
-                    resp_tokens: LOCAL_RESPONSE_TOKENS,
-                    ctx: 0,
-                    root: None,
-                }))
+                Self::http(&cfg.llm_api_base, &cfg.llm_api_key, &cfg.llm_api_model, cfg)
+            }
+            "ollama" => {
+                if cfg.ollama_model.trim().is_empty() {
+                    bail!("Escolha um modelo do Ollama em Modelos de IA.");
+                }
+                let base = format!("{}/v1", cfg.ollama_base.trim().trim_end_matches('/'));
+                Self::http(&base, "", &cfg.ollama_model, cfg)
+            }
+            "claude" => Llm {
+                claude: Some(cfg.claude_model.clone()),
+                ..Self::http("", "", &cfg.claude_model, cfg)
+            },
+            "opencode-go" => {
+                if cfg.go_model.trim().is_empty() {
+                    bail!("Escolha um modelo do OpenCode Go em Modelos de IA.");
+                }
+                // Confere o acesso antes de começar
+                crate::accounts::go_token(&cfg.go_key).await?;
+                let base = format!("{}/openai/v1", crate::accounts::go_base());
+                Llm {
+                    go_key: Some(cfg.go_key.clone()),
+                    ..Self::http(&base, "", &cfg.go_model, cfg)
+                }
             }
             "opencode" => {
-                let client = crate::models::http_client();
-                let chain = free_chain(cfg, &client).await;
-                Ok(Some(Llm {
-                    base: String::new(),
-                    key: String::new(),
-                    model: String::new(),
+                let l = Self::http("", "", "", cfg);
+                let chain = free_chain(&l.client).await;
+                Llm {
                     chain,
-                    current: Default::default(),
-                    fallback: Default::default(),
-                    cfg: Some(cfg.clone()),
-                    client,
-                    _server: None,
-                    is_local: false,
-                    resp_tokens: LOCAL_RESPONSE_TOKENS,
-                    ctx: 0,
-                    root: None,
-                }))
+                    vision: false,
+                    ..l
+                }
             }
-            "local" => Ok(Some(start_local(cfg, cancel).await?)),
-            _ => Ok(None),
+            "local" => start_local(cfg, cancel).await?,
+            _ => return Ok(None),
+        }))
+    }
+
+    /// IA para ver quadros de vídeo: o provedor escolhido para imagens ou o principal. No
+    /// computador, usa o modelo local que tem visão instalada.
+    pub async fn for_vision(cfg: &Config, cancel: &CancellationToken) -> Result<Option<Llm>> {
+        let mut c = cfg.clone();
+        if !c.vision_provider.is_empty() {
+            c.llm_provider = c.vision_provider.clone();
         }
+        c.want_vision = true;
+        if c.llm_provider == "local" || c.llm_provider == "opencode" {
+            let Some(m) = crate::models::local_vision_model(&c.llm_local_model) else {
+                return Ok(None);
+            };
+            c.llm_provider = "local".into();
+            c.llm_local_model = m;
+        }
+        Self::from_config(&c, cancel).await
     }
 
     /// Quantos tokens de transcrição cabem em um pedido.
@@ -353,19 +318,54 @@ impl Llm {
         2.5
     }
 
-    /// Pergunta à IA. No OpenCode, se um modelo bate o limite de uso, o mesmo pedido
-    /// (com todo o contexto) vai para o próximo modelo gratuito; se todos acabarem, usa a
-    /// IA do computador, quando houver. Cada pedido é completo, então nada se perde na troca.
     pub async fn chat(&self, system: &str, user: &str, want_json: bool) -> Result<String> {
+        self.ask(system, user, want_json, &[]).await
+    }
+
+    /// Pergunta à IA. Se o provedor falha ou bate o limite de uso, o mesmo pedido (com todo o
+    /// contexto) vai para o próximo modelo e, por fim, para a IA do computador, quando houver.
+    /// Cada pedido é completo, então nada se perde na troca.
+    pub async fn ask(
+        &self,
+        system: &str,
+        user: &str,
+        want_json: bool,
+        images: &[Vec<u8>],
+    ) -> Result<String> {
         if self.chain.is_empty() {
-            let r = Route {
-                base: self.base.clone(),
-                key: self.key.clone(),
-                model: self.model.clone(),
-                label: self.model.clone(),
-                patient: false,
+            let res = if let Some(m) = &self.claude {
+                crate::accounts::claude_ask(m, system, user, images).await
+            } else {
+                let r = Route {
+                    base: self.base.clone(),
+                    key: match &self.go_key {
+                        Some(k) => crate::accounts::go_token(k).await?,
+                        None => self.key.clone(),
+                    },
+                    model: self.model.clone(),
+                    label: self.model.clone(),
+                    patient: false,
+                    session: self
+                        .go_key
+                        .is_some()
+                        .then(|| format!("ses_{}", session_id()))
+                        .unwrap_or_default(),
+                };
+                self.chat_with(&r, false, system, user, want_json, images)
+                    .await
             };
-            return self.chat_with(&r, false, system, user, want_json).await;
+            return match res {
+                Err(e) if !self.is_local && !e.is::<ContextOverflow>() && images.is_empty() => {
+                    match self.ask_local(system, user, want_json).await {
+                        Some(r) => {
+                            eprintln!("IA principal falhou ({e:#}); usando a do computador");
+                            r
+                        }
+                        None => Err(e),
+                    }
+                }
+                r => r,
+            };
         }
         let n = self.chain.len();
         let start = *self.current.lock().unwrap();
@@ -377,7 +377,10 @@ impl Llm {
             if k > 0 && cooling(model) {
                 continue;
             }
-            match self.chat_with(route, true, system, user, want_json).await {
+            match self
+                .chat_with(route, true, system, user, want_json, images)
+                .await
+            {
                 Ok(r) if !r.trim().is_empty() => {
                     *self.current.lock().unwrap() = i;
                     *LAST_MODEL.lock().unwrap() = model.clone();
@@ -396,22 +399,31 @@ impl Llm {
             }
         }
         // Todos os modelos online acabaram: IA do computador, se estiver instalada
-        if let Some(cfg) = &self.cfg
-            && paths::llm_models_dir().join(&cfg.llm_local_model).is_file()
+        if images.is_empty()
+            && let Some(r) = self.ask_local(system, user, want_json).await
         {
-            let mut fb = self.fallback.lock().await;
-            if fb.is_none() {
-                eprintln!("IA grátis: limite de todos os modelos; usando a IA do computador");
-                *fb = Some(Box::new(start_local(cfg, &CancellationToken::new()).await?));
-            }
-            *LAST_MODEL.lock().unwrap() = format!("{} (no computador)", cfg.llm_local_model);
-            if let Some(local) = fb.as_ref() {
-                return Box::pin(local.chat(system, user, want_json)).await;
-            }
+            return r;
         }
         Err(last_err
             .unwrap_or_else(|| anyhow::anyhow!("nenhum modelo grátis disponível"))
             .context("todos os modelos grátis na nuvem atingiram o limite de uso"))
+    }
+
+    /// Reserva: a IA do computador, ligada só quando a principal falha. `None` = não instalada.
+    async fn ask_local(&self, system: &str, user: &str, json: bool) -> Option<Result<String>> {
+        let cfg = self.cfg.as_ref()?;
+        if !paths::llm_models_dir().join(&cfg.llm_local_model).is_file() {
+            return None;
+        }
+        let mut fb = self.fallback.lock().await;
+        if fb.is_none() {
+            match start_local(cfg, &CancellationToken::new()).await {
+                Ok(l) => *fb = Some(Box::new(l)),
+                Err(e) => return Some(Err(e)),
+            }
+        }
+        *LAST_MODEL.lock().unwrap() = format!("{} (no computador)", cfg.llm_local_model);
+        Some(Box::pin(fb.as_ref()?.ask(system, user, json, &[])).await)
     }
 
     async fn chat_with(
@@ -421,6 +433,7 @@ impl Llm {
         system: &str,
         user: &str,
         want_json: bool,
+        images: &[Vec<u8>],
     ) -> Result<String> {
         let model = route.model.as_str();
         // O Pollinations já aponta direto para o chat (".../openai")
@@ -429,12 +442,25 @@ impl Llm {
         } else {
             format!("{}/chat/completions", route.base)
         };
+        let content = if images.is_empty() {
+            json!(user)
+        } else {
+            let mut c: Vec<serde_json::Value> = images
+                .iter()
+                .map(|jpg| {
+                    let b = base64::engine::general_purpose::STANDARD.encode(jpg);
+                    json!({"type":"image_url","image_url":{"url":format!("data:image/jpeg;base64,{b}")}})
+                })
+                .collect();
+            c.push(json!({"type":"text","text":user}));
+            json!(c)
+        };
         let mut body = json!({
             "model": model,
             "temperature": 0.3,
             "messages": [
                 {"role": "system", "content": system},
-                {"role": "user", "content": user}
+                {"role": "user", "content": content}
             ]
         });
         if want_json {
@@ -462,6 +488,9 @@ impl Llm {
                 .timeout(Duration::from_secs(1200));
             if !route.key.is_empty() {
                 req = req.bearer_auth(&route.key);
+            }
+            if !route.session.is_empty() {
+                req = req.header("x-opencode-session", &route.session);
             }
             let resp = req
                 .send()
@@ -539,6 +568,12 @@ fn is_wait_limit(status: u16, body: &str) -> bool {
     status == 429 || (status == 402 && (b.contains("free_limit") || b.contains("retry after")))
 }
 
+/// Um identificador por execução do app (o plano Go agrupa os pedidos por conversa).
+fn session_id() -> &'static str {
+    static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    ID.get_or_init(|| uuid::Uuid::new_v4().simple().to_string())
+}
+
 /// Fila dos pedidos ao serviço sem chave: um de cada vez, como ele exige.
 static PATIENT_QUEUE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -588,6 +623,15 @@ async fn start_local(cfg: &Config, cancel: &CancellationToken) -> Result<Llm> {
         "-np",
         "1",
     ]);
+    let vision = cfg
+        .want_vision
+        .then(|| crate::models::vision_file(&cfg.llm_local_model))
+        .flatten()
+        .map(|v| paths::llm_models_dir().join(v.file))
+        .filter(|p| p.is_file());
+    if let Some(p) = &vision {
+        c.arg("--mmproj").arg(p);
+    }
     c.stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .stdin(std::process::Stdio::null());
@@ -630,6 +674,9 @@ async fn start_local(cfg: &Config, cancel: &CancellationToken) -> Result<Llm> {
         ctx = n as u32;
     }
     Ok(Llm {
+        claude: None,
+        go_key: None,
+        vision: vision.is_some(),
         base: format!("{root}/v1"),
         key: String::new(),
         model: "local".into(),

@@ -20,10 +20,34 @@ pub struct Config {
     pub llm_api_key: String,
     pub llm_api_model: String,
     pub llm_local_model: String,
-    /// Chave do OpenCode Zen (vazio = acesso público gratuito)
-    pub opencode_key: String,
-    /// Modelos do OpenCode em ordem de preferência (vazio = os gratuitos, automático)
-    pub opencode_models: String,
+    /// Claude pela assinatura (Claude Code): apelido do modelo
+    pub claude_model: String,
+    /// OpenCode Go: modelo e, se a pessoa preferir ao login, chave do Console
+    pub go_model: String,
+    pub go_key: String,
+    pub ollama_base: String,
+    pub ollama_model: String,
+    /// Provedor para ver imagens ("" = o mesmo)
+    pub vision_provider: String,
+    #[serde(skip)]
+    pub want_vision: bool,
+    /// Agente: "ask" pede autorização para agir; "auto" só para apagar e baixar
+    pub agent_permission: String,
+
+    // Fontes de inserts que exigem chave própria
+    pub brave_key: String,
+    pub google_key: String,
+    pub google_cx: String,
+    pub pexels_key: String,
+    pub reddit_id: String,
+    pub reddit_secret: String,
+    pub x_bearer: String,
+
+    /// Pasta dos modelos de IA ("" = a do app)
+    pub models_dir: String,
+    /// Skill de edição do projeto em andamento (nunca é gravada nos ajustes)
+    #[serde(skip)]
+    pub skill: Option<crate::skills::EditingParams>,
     /// Memória de contexto da IA local; 0 = automático (conforme a RAM)
     pub llm_ctx: u32,
     pub extra_prompt: String,
@@ -86,8 +110,23 @@ impl Default for Config {
             llm_api_key: String::new(),
             llm_api_model: "llama-3.3-70b-versatile".into(),
             llm_local_model: "gemma-4-E4B-it-Q4_K_M.gguf".into(),
-            opencode_key: String::new(),
-            opencode_models: String::new(),
+            claude_model: "sonnet".into(),
+            go_model: String::new(),
+            go_key: String::new(),
+            ollama_base: "http://127.0.0.1:11434".into(),
+            ollama_model: String::new(),
+            vision_provider: String::new(),
+            want_vision: false,
+            agent_permission: "ask".into(),
+            brave_key: String::new(),
+            google_key: String::new(),
+            google_cx: String::new(),
+            pexels_key: String::new(),
+            reddit_id: String::new(),
+            reddit_secret: String::new(),
+            x_bearer: String::new(),
+            models_dir: String::new(),
+            skill: None,
             llm_ctx: 0,
             extra_prompt: String::new(),
             max_clips: 6,
@@ -123,6 +162,7 @@ impl Config {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
+        crate::paths::set_models_root(&cfg.models_dir);
         if cfg.upgrade_local_model(crate::paths::total_ram_gb()) {
             let _ = cfg.save();
         }
@@ -133,6 +173,10 @@ impl Config {
     /// do que a memória do computador aguenta. O arquivo novo é baixado sozinho no próximo uso.
     pub fn upgrade_local_model(&mut self, ram_gb: f64) -> bool {
         if crate::models::upgraded_llm(&self.llm_local_model).is_none() {
+            return false;
+        }
+        // Com pouca memória, o modelo pequeno é o certo: não troca
+        if ram_gb > 0.0 && ram_gb < crate::models::LOW_RAM_GB {
             return false;
         }
         let order = ["fast", "balanced", "best"];
@@ -178,6 +222,10 @@ impl Config {
 
     /// Opções da estrutura `id` (as salvas pela pessoa ou as padrão).
     pub fn style(&self, id: &str) -> crate::structures::StyleOpts {
+        // A Skill de edição do canal manda; o resto (música, nome) vem dos ajustes
+        if let Some(sk) = self.skill.as_ref().filter(|s| s.structure == id) {
+            return sk.style(self.styles.get(id));
+        }
         match self.styles.get(id) {
             Some(saved) => crate::structures::effective(id, saved),
             None => crate::structures::defaults(id),

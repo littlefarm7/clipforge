@@ -1,21 +1,33 @@
-//! KERF — gera clipes curtos e virais a partir de vídeos longos, 100% local.
+//! ClipForge — gera clipes curtos e virais a partir de vídeos longos, 100% local.
 
 // No Windows o app roda sem janela de console (a interface é a página no navegador).
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+mod accounts;
+mod agent;
+mod api;
 mod captions;
+mod channels;
 mod config;
 mod director;
 mod edit;
 mod face;
 mod friendly;
+mod hardware;
 mod highlights;
+mod inserts;
+mod inspect;
+mod intel;
+mod learn;
 mod llm;
 mod models;
+mod ops;
 mod paths;
 mod pipeline;
 mod proc;
 mod render;
+mod reveng;
+mod skills;
 mod state;
 mod structures;
 mod transcribe;
@@ -23,7 +35,7 @@ mod yunet;
 
 use axum::extract::{DefaultBodyLimit, Multipart, Path as AxPath, State};
 use axum::http::{StatusCode, header};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use config::Config;
@@ -67,7 +79,36 @@ pub static FONTS: &[(&str, &[u8])] = &[
     ),
 ];
 
+/// Fontes só da interface (as de `FONTS` também vão para as legendas dos vídeos).
+static UI_FONTS: &[(&str, &[u8])] = &[
+    (
+        "ChakraPetch-400.woff2",
+        include_bytes!("../assets/fonts/ChakraPetch-400.woff2"),
+    ),
+    (
+        "ChakraPetch-600.woff2",
+        include_bytes!("../assets/fonts/ChakraPetch-600.woff2"),
+    ),
+    (
+        "ChakraPetch-700.woff2",
+        include_bytes!("../assets/fonts/ChakraPetch-700.woff2"),
+    ),
+];
+
 static INDEX: &str = include_str!("../assets/index.html");
+
+/// Um arquivo da interface. Em desenvolvimento, `CLIPFORGE_UI` lê da pasta sem recompilar.
+fn ui_file(name: &'static str, kind: &'static str, text: &'static str) -> Response {
+    let live = paths::env("UI").and_then(|d| std::fs::read_to_string(format!("{d}/{name}")).ok());
+    (
+        [
+            (header::CONTENT_TYPE, kind),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        live.unwrap_or_else(|| text.to_string()),
+    )
+        .into_response()
+}
 
 type ApiResult = Result<Json<Value>, ApiError>;
 
@@ -104,7 +145,16 @@ async fn api_state(State(app): State<App>) -> Json<Value> {
     let mut list: Vec<Project> = app.projects.lock().unwrap().values().cloned().collect();
     list.sort_by(|a, b| b.created.cmp(&a.created).then(b.id.cmp(&a.id)));
     let downloads = app.downloads.lock().unwrap().clone();
-    Json(json!({"projects": list, "downloads": downloads}))
+    // Nome do vídeo de origem: a revisão toca os trechos direto dele
+    let sources: std::collections::HashMap<&str, String> = list
+        .iter()
+        .filter(|p| !p.candidates.is_empty())
+        .filter_map(|p| {
+            let f = pipeline::find_source(&App::project_dir(&p.id))?;
+            Some((p.id.as_str(), f.file_name()?.to_string_lossy().into_owned()))
+        })
+        .collect();
+    Json(json!({"projects": list, "sources": sources, "downloads": downloads}))
 }
 
 #[derive(Deserialize)]
@@ -113,6 +163,9 @@ struct NewProject {
     /// Estrutura de edição (vazio = a padrão dos ajustes)
     #[serde(default)]
     structure: String,
+    /// Canal dono do projeto (vazio = corte rápido)
+    #[serde(default)]
+    channel: String,
 }
 
 /// Estrutura válida pedida pela interface, ou a padrão dos ajustes.
@@ -129,64 +182,51 @@ async fn api_new_project(State(app): State<App>, Json(req): Json<NewProject>) ->
     if !(url.starts_with("http://") || url.starts_with("https://")) {
         return Err(err("Cole um link válido (começando com https://)."));
     }
-    let id = new_id();
-    app.insert(Project {
-        id: id.clone(),
-        title: url.clone(),
-        source: url,
-        created: now(),
-        status: "queued".into(),
-        stage: "Na fila".into(),
-        structure: pick_structure(&app, &req.structure),
-        ..Default::default()
-    });
-    app.enqueue(Job::Full(id.clone()));
-    Ok(Json(json!({"id": id})))
+    let p = ops::prepare_project(
+        &app,
+        &req.channel,
+        &url,
+        &url,
+        pick_structure(&app, &req.structure),
+    )?;
+    app.enqueue(Job::Full(p.id.clone()));
+    Ok(Json(json!({"id": p.id})))
 }
 
 async fn api_upload(State(app): State<App>, mut mp: Multipart) -> ApiResult {
     let mut structure = String::new();
+    let mut channel = String::new();
     while let Some(mut field) = mp.next_field().await? {
         if field.name() == Some("structure") {
             structure = field.text().await.unwrap_or_default();
+            continue;
+        }
+        if field.name() == Some("channel") {
+            channel = field.text().await.unwrap_or_default();
             continue;
         }
         if field.name() != Some("file") {
             continue;
         }
         let fname = field.file_name().unwrap_or("video.mp4").to_string();
-        let ext = std::path::Path::new(&fname)
-            .extension()
-            .map(|e| e.to_string_lossy().to_lowercase())
-            .filter(|e| e.chars().all(|c| c.is_ascii_alphanumeric()) && e.len() <= 5)
-            .unwrap_or_else(|| "mp4".into());
-        let id = new_id();
-        let dir = App::project_dir(&id);
-        tokio::fs::create_dir_all(&dir).await?;
-        let tmp = dir.join("source.upload");
-        let mut f = tokio::fs::File::create(&tmp).await?;
-        while let Some(chunk) = field.chunk().await? {
-            f.write_all(&chunk).await?;
-        }
-        f.flush().await?;
-        drop(f);
-        tokio::fs::rename(&tmp, dir.join(format!("source.{ext}"))).await?;
         let title = std::path::Path::new(&fname)
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or(fname.clone());
-        app.insert(Project {
-            id: id.clone(),
-            title,
-            source: fname,
-            created: now(),
-            status: "queued".into(),
-            stage: "Na fila".into(),
-            structure: pick_structure(&app, &structure),
-            ..Default::default()
-        });
-        app.enqueue(Job::Full(id.clone()));
-        return Ok(Json(json!({"id": id})));
+        let p = ops::prepare_project(
+            &app,
+            &channel,
+            &title,
+            &fname,
+            pick_structure(&app, &structure),
+        )?;
+        if let Err(e) = api::save_upload(&mut field, &App::project_dir(&p.id), &fname).await {
+            app.projects.lock().unwrap().remove(&p.id);
+            let _ = tokio::fs::remove_dir_all(App::project_dir(&p.id)).await;
+            return Err(e.into());
+        }
+        app.enqueue(Job::Full(p.id.clone()));
+        return Ok(Json(json!({"id": p.id})));
     }
     Err(err("nenhum arquivo enviado"))
 }
@@ -255,6 +295,8 @@ struct ClipEdit {
     structure: Option<String>,
     /// Texto de contexto do meme
     context: Option<String>,
+    /// Efeitos que ficam, pelo tempo no vídeo original (ausente = todos)
+    keep: Option<Vec<f64>>,
 }
 
 async fn api_clip_render(
@@ -263,44 +305,30 @@ async fn api_clip_render(
     Json(req): Json<ClipEdit>,
 ) -> ApiResult {
     valid_id(&id)?;
-    let p = app.get(&id).ok_or_else(|| err("projeto não encontrado"))?;
-    if p.status == "running" || p.status == "queued" {
-        return Err(err("aguarde o processamento atual terminar"));
-    }
-    if !(req.end > req.start && req.start >= 0.0) || req.end - req.start > 600.0 {
-        return Err(err("tempos inválidos"));
-    }
-    let end = if p.duration > 0.0 {
-        req.end.min(p.duration)
-    } else {
-        req.end
-    };
-    app.update(&id, true, |p| {
-        if let Some(c) = p.clips.iter_mut().find(|c| c.index == idx) {
-            c.start = req.start;
-            c.end = end;
-            if let Some(t) = &req.title {
-                c.title = t.trim().to_string();
-            }
-            if let Some(f) = &req.framing
-                && ["auto", "speaker", "split", "center", "fit"].contains(&f.as_str())
-            {
-                c.framing = f.clone();
-            }
-            if let Some(st) = &req.structure
-                && structures::info(st).is_some()
-            {
-                c.structure = st.clone();
-            }
-            if let Some(ctx) = &req.context {
-                c.context = ctx.trim().chars().take(200).collect();
-            }
-            c.status = "pending".into();
+    ops::edit_clip(&app, &id, idx, |c| {
+        c.start = req.start;
+        c.end = req.end;
+        if let Some(t) = &req.title {
+            c.title = t.trim().to_string();
         }
-        p.status = "queued".into();
-        p.stage = "Na fila".into();
-    });
-    app.enqueue(Job::Clip(id, idx));
+        if let Some(f) = &req.framing
+            && ["auto", "speaker", "split", "center", "fit"].contains(&f.as_str())
+        {
+            c.framing = f.clone();
+        }
+        if let Some(st) = &req.structure
+            && structures::info(st).is_some()
+        {
+            c.structure = st.clone();
+        }
+        if let Some(ctx) = &req.context {
+            c.context = ctx.trim().chars().take(200).collect();
+        }
+        if let Some(keep) = &req.keep {
+            c.beats
+                .retain(|b| keep.iter().any(|k| (k - b.t).abs() < 0.01));
+        }
+    })?;
     Ok(Json(json!({"ok": true})))
 }
 
@@ -410,6 +438,7 @@ async fn api_get_config(State(app): State<App>) -> Json<Config> {
 
 async fn api_set_config(State(app): State<App>, Json(cfg): Json<Config>) -> ApiResult {
     cfg.save()?;
+    paths::set_models_root(&cfg.models_dir);
     *app.config.write().unwrap() = cfg;
     Ok(Json(json!({"ok": true})))
 }
@@ -562,13 +591,25 @@ async fn api_system() -> Json<Value> {
     }))
 }
 
-/// Informações para a tela de primeiros passos: memória do PC e níveis de qualidade.
+/// O computador, os níveis de qualidade e o que cada modelo pede.
 async fn api_machine() -> Json<Value> {
-    let ram = paths::total_ram_gb();
+    let m = tokio::task::spawn_blocking(hardware::machine)
+        .await
+        .unwrap_or_default();
+    let have = models::installed("llm");
+    let fits: std::collections::HashMap<&str, hardware::Fit> = models::llm_catalog()
+        .iter()
+        .map(|i| {
+            let inst = have.iter().any(|(f, _)| f == i.file);
+            (i.file, hardware::fit(&m, i, inst))
+        })
+        .collect();
     Json(json!({
-        "ram_gb": (ram * 10.0).round() / 10.0,
-        "recommended": models::recommended_tier(ram),
+        "ram_gb": m.ram_gb,
+        "machine": m,
+        "recommended": hardware::best_tier(&m),
         "tiers": models::tiers(),
+        "fits": fits,
     }))
 }
 
@@ -584,7 +625,7 @@ struct SetupReq {
 async fn api_setup(State(app): State<App>, Json(req): Json<SetupReq>) -> ApiResult {
     let mut cfg = app.config();
     let tiers = models::tiers();
-    let rec = models::recommended_tier(paths::total_ram_gb());
+    let rec = tokio::task::spawn_blocking(|| hardware::best_tier(&hardware::machine())).await?;
     let tier_id = req.tier.as_deref().unwrap_or(rec);
     let tier = tiers
         .iter()
@@ -600,6 +641,10 @@ async fn api_setup(State(app): State<App>, Json(req): Json<SetupReq>) -> ApiResu
             cfg.tier = tier.id.into();
             needed.push(("whisper", tier.whisper_file));
             needed.push(("llm", tier.llm_file));
+            // Com o Gemma, a visão vem junto: é ela que estuda as legendas e os inserts
+            if let Some(v) = models::vision_file(tier.llm_file) {
+                needed.push(("llm", v.file));
+            }
         }
         "online" => {
             let key = req.key.unwrap_or_default().trim().to_string();
@@ -616,15 +661,20 @@ async fn api_setup(State(app): State<App>, Json(req): Json<SetupReq>) -> ApiResu
             cfg.llm_api_key = key;
         }
         "opencode" => {
-            // IA grátis na nuvem (Pollinations sem chave + OpenCode); transcrição no computador
+            // IA grátis na nuvem (Pollinations, sem chave); transcrição no computador
             cfg.stt_provider = "local".into();
             cfg.whisper_model = tier.whisper_file.into();
             cfg.llm_provider = "opencode".into();
             cfg.tier = tier.id.into();
-            if let Some(k) = req.key.as_ref().map(|k| k.trim()).filter(|k| !k.is_empty()) {
-                cfg.opencode_key = k.to_string();
-            }
             needed.push(("whisper", tier.whisper_file));
+        }
+        // Assinaturas e Ollama: a IA dos cortes muda, a transcrição fica no computador
+        "claude" | "opencode-go" | "ollama" => {
+            cfg.stt_provider = "local".into();
+            if cfg.whisper_model.is_empty() {
+                cfg.whisper_model = tier.whisper_file.into();
+            }
+            cfg.llm_provider = req.mode.clone();
         }
         "none" => {
             cfg.stt_provider = "local".into();
@@ -652,6 +702,28 @@ async fn api_ytdlp_update() -> ApiResult {
     Ok(Json(json!({ "output": out })))
 }
 
+/// Vídeos e imagens de um projeto (aceita pedir só um pedaço, para avançar no vídeo).
+async fn project_file(
+    AxPath((id, path)): AxPath<(String, String)>,
+    req: axum::extract::Request,
+) -> Response {
+    let rel = std::path::Path::new(&path);
+    let safe = valid_id(&id).is_ok()
+        && rel
+            .components()
+            .all(|c| matches!(c, std::path::Component::Normal(_)));
+    if !safe {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match tower_http::services::ServeFile::new(App::project_dir(&id).join(rel))
+        .try_call(req)
+        .await
+    {
+        Ok(r) => r.into_response(),
+        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
 async fn api_open_folder(AxPath(id): AxPath<String>) -> ApiResult {
     valid_id(&id)?;
     open_external(App::project_dir(&id).as_os_str());
@@ -665,7 +737,7 @@ async fn api_shutdown(State(app): State<App>) -> Json<Value> {
 
 /// Fontes embutidas, usadas pela interface (títulos e prévia das legendas).
 async fn font(AxPath(name): AxPath<String>) -> Response {
-    match FONTS.iter().find(|(n, _)| *n == name) {
+    match FONTS.iter().chain(UI_FONTS).find(|(n, _)| *n == name) {
         Some((_, bytes)) => (
             [
                 (header::CONTENT_TYPE, "font/ttf"),
@@ -678,8 +750,8 @@ async fn font(AxPath(name): AxPath<String>) -> Response {
     }
 }
 
-async fn index() -> impl IntoResponse {
-    ([(header::CACHE_CONTROL, "no-store")], Html(INDEX))
+async fn index() -> Response {
+    ui_file("index.html", "text/html; charset=utf-8", INDEX)
 }
 
 /// Abre um link ou pasta com o programa padrão do sistema.
@@ -713,7 +785,7 @@ fn open_external(target: &std::ffi::OsStr) {
 }
 
 fn open_browser(url: &str) {
-    if std::env::var_os("KERF_NO_BROWSER").is_some() {
+    if paths::env("NO_BROWSER").is_some() {
         return;
     }
     open_external(std::ffi::OsStr::new(url));
@@ -735,10 +807,10 @@ async fn existing_instance() -> Option<u16> {
         .send()
         .await
         .ok()?;
-    (r.text().await.ok()? == "kerf").then_some(port)
+    (r.text().await.ok()? == "clipforge").then_some(port)
 }
 
-/// Diagnóstico: `kerf --diagnostico-enquadramento VIDEO INICIO DURACAO [modo]`
+/// Diagnóstico: `clipforge --diagnostico-enquadramento VIDEO INICIO DURACAO [modo]`
 /// mostra, em JSON, o enquadramento escolhido e o alvo da câmera a cada 0,1 s.
 async fn framing_diagnostics(args: &[String]) -> anyhow::Result<()> {
     let video = std::path::PathBuf::from(&args[0]);
@@ -801,8 +873,17 @@ async fn structure_cli(args: &[String]) -> anyhow::Result<()> {
             _ => llm::Llm::from_config(&cfg, &token).await.ok().flatten(),
         };
         let t0 = std::time::Instant::now();
-        let mut beats = director::compose(llm.as_ref(), &transcript, start, end).await;
-        director::fetch_images(&mut beats, &work, "teste").await;
+        let (mut beats, _) = director::compose(llm.as_ref(), &transcript, start, end, None).await;
+        director::fetch_inserts(
+            &mut beats,
+            llm.as_ref(),
+            &cfg,
+            &transcript,
+            None,
+            &work,
+            "teste",
+        )
+        .await;
         eprintln!(
             "diretor ({:.0} s): {}",
             t0.elapsed().as_secs_f64(),
@@ -831,7 +912,7 @@ async fn structure_cli(args: &[String]) -> anyhow::Result<()> {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    paths::migrate_old_dirs();
+    paths::migrate_old_dirs()?;
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(String::as_str) == Some("--estrutura") && args.len() >= 8 {
         return structure_cli(&args[2..]).await;
@@ -839,10 +920,15 @@ async fn main() -> anyhow::Result<()> {
     if args.get(1).map(String::as_str) == Some("--diagnostico-enquadramento") && args.len() >= 3 {
         return framing_diagnostics(&args[2..]).await;
     }
+    // Diagnóstico: `--medir VIDEO [QUADRO.jpg...]` mostra as medidas da engenharia reversa
+    if args.get(1).map(String::as_str) == Some("--medir") && args.len() >= 3 {
+        println!("{}", reveng::diagnose(&args[2..]).await?);
+        return Ok(());
+    }
     paths::init();
     if let Some(port) = existing_instance().await {
         let url = format!("http://127.0.0.1:{port}/");
-        println!("KERF já está aberto em {url}");
+        println!("ClipForge já está aberto em {url}");
         open_browser(&url);
         return Ok(());
     }
@@ -853,11 +939,48 @@ async fn main() -> anyhow::Result<()> {
     // Mantém o baixador de vídeos em dia, sem a pessoa precisar fazer nada
     tokio::spawn(pipeline::auto_update_ytdlp());
 
-    let files = tower_http::services::ServeDir::new(paths::projects_dir());
     let router = Router::new()
         .route("/", get(index))
-        .route("/api/ping", get(|| async { "kerf" }))
+        .route(
+            "/app.css",
+            get(|| async { ui_file("app.css", "text/css", include_str!("../assets/app.css")) }),
+        )
+        .route(
+            "/app.js",
+            get(|| async {
+                ui_file(
+                    "app.js",
+                    "text/javascript",
+                    include_str!("../assets/app.js"),
+                )
+            }),
+        )
+        .route(
+            "/studio.js",
+            get(|| async {
+                ui_file(
+                    "studio.js",
+                    "text/javascript",
+                    include_str!("../assets/studio.js"),
+                )
+            }),
+        )
+        .route(
+            "/logo.svg",
+            get(|| async {
+                ui_file(
+                    "logo.svg",
+                    "image/svg+xml",
+                    include_str!("../assets/logo.svg"),
+                )
+            }),
+        )
+        .route("/api/ping", get(|| async { "clipforge" }))
         .route("/fonts/{name}", get(font))
+        .route(
+            "/api/version",
+            get(|| async { Json(json!({"version": env!("CARGO_PKG_VERSION")})) }),
+        )
         .route("/api/state", get(api_state))
         .route("/api/projects", post(api_new_project))
         .route("/api/upload", post(api_upload))
@@ -884,11 +1007,13 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/setup", post(api_setup))
         .route("/api/ytdlp-update", post(api_ytdlp_update))
         .route("/api/shutdown", post(api_shutdown))
-        .nest_service("/files", files)
+        .merge(api::routes())
+        .route("/files/{id}/{*path}", get(project_file))
         .layer(DefaultBodyLimit::disable())
+        .layer(axum::middleware::from_fn(api::only_local))
         .with_state(app.clone());
 
-    let port_env: Option<u16> = std::env::var("KERF_PORT").ok().and_then(|p| p.parse().ok());
+    let port_env: Option<u16> = paths::env("PORT").and_then(|p| p.parse().ok());
     let mut listener = None;
     for port in port_env.into_iter().chain(7861..7900) {
         if let Ok(l) = tokio::net::TcpListener::bind(("127.0.0.1", port)).await {
@@ -901,7 +1026,7 @@ async fn main() -> anyhow::Result<()> {
     let port = listener.local_addr()?.port();
     let _ = std::fs::write(paths::data_dir().join("port"), port.to_string());
     let url = format!("http://127.0.0.1:{port}/");
-    println!("KERF rodando em {url}  (feche pelo botão \"Sair\" na página ou com Ctrl+C)");
+    println!("ClipForge rodando em {url}  (feche pelo botão \"Sair\" na página ou com Ctrl+C)");
     open_browser(&url);
 
     let app2 = app.clone();

@@ -105,7 +105,7 @@ nunca numa apresentação.\n"
     }
 }
 
-fn parse_time(v: &Value) -> Option<f64> {
+pub(crate) fn parse_time(v: &Value) -> Option<f64> {
     if let Some(f) = v.as_f64() {
         return Some(f);
     }
@@ -253,7 +253,7 @@ fn fallback_title(t: &Transcript, c: &Candidate) -> String {
 
 /// Linha da transcrição enviada à IA. Segundos inteiros economizam tokens;
 /// os limites são reajustados às frases depois (função `snap`).
-fn line(s: &Segment) -> String {
+pub(crate) fn line(s: &Segment) -> String {
     format!(
         "[{}-{}] {}",
         s.start.floor() as u64,
@@ -269,7 +269,7 @@ fn est_tokens(s: &str, chars_per_token: f64) -> usize {
 
 /// Divide as frases em blocos [início, fim) que cabem em `budget` tokens.
 /// Blocos vizinhos se sobrepõem por `overlap` segundos para não perder trechos na fronteira.
-fn chunks(
+pub(crate) fn chunks(
     segs: &[Segment],
     budget: usize,
     chars_per_token: f64,
