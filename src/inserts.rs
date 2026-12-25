@@ -70,16 +70,28 @@ fn free_license(l: &str) -> bool {
 
 /// GET em JSON; se a fonte limitar os pedidos, espera um pouco e tenta de novo.
 async fn get_json(rb: reqwest::RequestBuilder) -> Result<Value> {
-    for i in 0..3 {
+    // Fontes públicas limitam por endereço de internet: espera cada vez mais, sem insistir demais
+    const WAIT: [u64; 4] = [2, 4, 8, 12];
+    for wait in WAIT.into_iter().map(Some).chain([None]) {
         let r = rb
             .try_clone()
             .context("pedido")?
             .timeout(Duration::from_secs(15))
             .send()
             .await?;
-        if r.status().as_u16() == 429 && i < 2 {
-            tokio::time::sleep(Duration::from_millis(1500 * (i + 1))).await;
-            continue;
+        if r.status().as_u16() == 429
+            && let Some(wait) = wait
+        {
+            // Pedido de espera longo (minutos): desiste desta fonte agora
+            let asked = r
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
+                .unwrap_or(0);
+            if asked <= 15 {
+                tokio::time::sleep(Duration::from_secs(wait.max(asked))).await;
+                continue;
+            }
         }
         ensure!(r.status().is_success(), "HTTP {}", r.status());
         return Ok(r.json().await?);
@@ -285,6 +297,25 @@ fn from_x(v: &Value) -> Vec<Found> {
 }
 
 // ---------- Busca ----------
+
+/// Nomes dos materiais do canal, para o diretor saber o que já existe.
+pub fn asset_names(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            let ext = p.extension()?.to_string_lossy().to_lowercase();
+            ["jpg", "jpeg", "png", "webp", "mp4", "webm", "mov", "mkv"]
+                .contains(&ext.as_str())
+                .then(|| p.file_stem().map(|s| s.to_string_lossy().into_owned()))?
+        })
+        .collect();
+    v.sort();
+    v.truncate(40);
+    v
+}
 
 /// Arquivos que a pessoa colocou na pasta `assets/` do canal, comparados pelo nome.
 fn from_assets(dir: &Path, q: &str) -> Vec<Found> {

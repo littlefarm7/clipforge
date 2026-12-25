@@ -345,11 +345,11 @@ impl Llm {
                     model: self.model.clone(),
                     label: self.model.clone(),
                     patient: false,
-                    session: self
-                        .go_key
-                        .is_some()
-                        .then(|| format!("ses_{}", session_id()))
-                        .unwrap_or_default(),
+                    session: if self.go_key.is_some() {
+                        format!("ses_{}", session_id())
+                    } else {
+                        String::new()
+                    },
                 };
                 self.chat_with(&r, false, system, user, want_json, images)
                     .await

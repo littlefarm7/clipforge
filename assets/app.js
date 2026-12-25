@@ -408,7 +408,7 @@ function openEditor(id, idx){
   $('#ed-fx-box').style.display = EDIT.beats.length ? '' : 'none';
   const FX = {punch:'Zoom em', text:'Texto', ref:'Insert'};
   $('#ed-fx').innerHTML = EDIT.beats.map((b,i)=>`<label><input type="checkbox" checked data-t="${b.t}"><span>${fmt(b.t-c.start)} · ${FX[b.kind]||b.kind}: <b>${esc(b.text)}</b></span></label>`).join('');
-  $('#ed-qc').innerHTML = qcList(c);
+  $('#ed-qc').innerHTML = qcList(c); $('#ed-replan').style.display = p.channel ? '' : 'none';
   edLen(); $('#editor').classList.add('on');
 }
 function renderEditStruct(c){
@@ -433,10 +433,10 @@ function renderFraming(c){
   $('#ed-framing-hint').textContent = (f?f[2]:'') + (c && c.framing_desc && EDIT.framing==='auto' ? ` · Neste clipe: ${c.framing_desc}` : '');
 }
 function pickFraming(i){ EDIT.framing = FRAMINGS[i][0]; const [,c]=findClip(EDIT.id, EDIT.idx); renderFraming(c); }
-async function saveEdit(){
+async function saveEdit(replan){
   const off = [...document.querySelectorAll('#ed-fx input:not(:checked)')].map(x=>Number(x.dataset.t));
   const keep = EDIT.beats.map(b=>b.t).filter(t=>!off.includes(t));
-  const body = {start:parseT($('#ed-start').value), end:parseT($('#ed-end').value), title:$('#ed-title').value, framing:EDIT.framing, structure:EDIT.channel?undefined:EDIT.structure, context:$('#ed-ctx').value, keep: off.length ? keep : undefined};
+  const body = {start:parseT($('#ed-start').value), end:parseT($('#ed-end').value), title:$('#ed-title').value, framing:EDIT.framing, structure:EDIT.channel?undefined:EDIT.structure, context:$('#ed-ctx').value, keep: off.length ? keep : undefined, replan: replan===true};
   try { await api(`/api/projects/${EDIT.id}/clips/${EDIT.idx}/render`, {method:'POST', body}); closeEditor(); toast('Gerando o clipe de novo'); poll(); }
   catch(e){ toast(e.message); }
 }

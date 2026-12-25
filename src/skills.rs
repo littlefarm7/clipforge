@@ -159,7 +159,9 @@ pub struct EditingParams {
     pub text_per_min: f64,
     pub inserts: InsertRules,
     pub lufs: f64,
-    /// Ritmo do canal, para comparar com o clipe pronto (0 = sem referência)
+    /// Largura do rosto na tela, medida nas referências (0..1; 0 = padrão do motor)
+    pub face_width: f64,
+    /// Ritmo do canal: falas longas seguem este passo, e a inspeção compara (0 = sem referência)
     pub cuts_per_min: f64,
     pub instructions: Vec<String>,
 }
@@ -181,6 +183,7 @@ impl Default for EditingParams {
             text_per_min: 5.0,
             inserts: InsertRules::default(),
             lufs: -12.0,
+            face_width: 0.0,
             cuts_per_min: 0.0,
             instructions: vec![],
         }
@@ -592,6 +595,11 @@ pub fn validate(s: &Skill) -> Vec<Check> {
                 (-24.0..=-8.0).contains(&p.lufs),
                 format!("{:.1} LUFS", p.lufs),
             );
+            ck(
+                "Tamanho do rosto",
+                (0.0..=0.9).contains(&p.face_width),
+                format!("{:.0}% da largura", p.face_width * 100.0),
+            );
             let rate = |v: f64| (0.0..=30.0).contains(&v);
             ck(
                 "Ritmo dos efeitos",
@@ -835,6 +843,10 @@ pub fn editing_from(b: &Blueprint, c: &Channel) -> (EditingParams, BTreeMap<Stri
     if let Some(l) = med("volume_lufs") {
         p.lufs = l.clamp(-16.0, -9.0);
         set("lufs", "medido nas referências");
+    }
+    if let Some(f) = med("rosto_largura") {
+        p.face_width = f;
+        set("face_width", "medido nas referências");
     }
     let o = &b.observed;
     if !o.is_null() {

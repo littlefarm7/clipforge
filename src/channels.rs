@@ -236,6 +236,21 @@ pub fn describe(c: &Channel) -> String {
     s
 }
 
+/// Preferências duradouras do dono do canal (o texto pode ser editado à mão).
+pub fn memory_path(id: &str) -> Result<PathBuf> {
+    Ok(dir(id)?.join("notes/memoria.md"))
+}
+
+/// As preferências mais recentes que cabem num pedido à IA.
+pub fn memory(id: &str) -> String {
+    let m = memory_path(id)
+        .ok()
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .unwrap_or_default();
+    let skip = m.chars().count().saturating_sub(2500);
+    m.chars().skip(skip).collect::<String>().trim().to_string()
+}
+
 // ---------- Histórico ----------
 
 /// Acrescenta um registro ao histórico do canal (uma linha JSON por decisão).

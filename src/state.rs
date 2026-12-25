@@ -39,12 +39,14 @@ pub struct Clip {
     pub items: Vec<Moment>,
     /// Composição de efeitos escrita pelo diretor de edição
     pub beats: Vec<Beat>,
-    /// Quem escreveu a composição: "ai" ou "auto"
+    /// Quem escreveu a composição: "ai" ou "auto" (vazio = ainda não planejada)
     pub planned_by: String,
     /// Inspeção do último arquivo gerado
     pub inspection: Option<crate::inspect::Inspection>,
     /// Quando ficou pronto
     pub finished: u64,
+    /// Trecho do corte aprovado que deu origem ao clipe (o clipe pode ser ajustado depois)
+    pub origin: Option<(f64, f64)>,
 }
 
 /// Um possível corte, avaliado pela IA e à espera da revisão da pessoa.

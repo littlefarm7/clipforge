@@ -566,8 +566,8 @@ fn letters(rgb: &[u8], w: usize, h: usize) -> Option<Letters> {
             };
             let e = groups.entry(k).or_default();
             e.0 += 1;
-            for i in 0..3 {
-                e.1[i] += p[i] as u32;
+            for (sum, v) in e.1.iter_mut().zip(p) {
+                *sum += *v as u32;
             }
             ys += y as f64;
             total += 1;

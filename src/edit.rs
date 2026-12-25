@@ -1047,7 +1047,24 @@ pub async fn render(
     progress(0.08);
 
     // Planos
-    let rules = shot_rules(st);
+    let mut rules = shot_rules(st);
+    if let Some(sk) = cfg.skill.as_ref().filter(|s| s.structure == st) {
+        // Rosto do tamanho das referências do canal, sem ampliar a ponto de borrar
+        let face = faces
+            .iter()
+            .flatten()
+            .filter_map(|f| f.main_face())
+            .map(|f| f.2)
+            .fold(0.0, f64::max);
+        let crop = ((sh * wf / hf) / sw).min(1.0);
+        if sk.face_width > 0.0 && face > 0.0 {
+            rules.base_zoom = (sk.face_width / (face / crop)).clamp(rules.base_zoom, 1.4);
+        }
+        // Canal acelerado: falas longas viram planos mais curtos
+        if sk.cuts_per_min >= 35.0 && rules.split_every.is_some() {
+            rules.split_every = Some(1.8);
+        }
+    }
     let mut shots: Vec<Shot> = Vec::new();
     for (pi, p) in parts.iter().enumerate() {
         if raw {

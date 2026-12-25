@@ -37,7 +37,8 @@ pub fn decided(channel: &str, project: &str, c: &Candidate) {
 
 /// Registra o que mudou num clipe já produzido.
 pub fn clip_edited(channel: &str, project: &str, old: &Clip, new: &Clip) {
-    if channel.is_empty() {
+    // Pedir uma edição nova não é uma correção dos efeitos
+    if channel.is_empty() || (new.planned_by.is_empty() && !old.planned_by.is_empty()) {
         return;
     }
     // Só conta efeitos do trecho que continuou no clipe: encurtar não é "remover um efeito"

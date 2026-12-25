@@ -1161,6 +1161,14 @@ pub fn with_hook(ass: String, sc: &Scene, title: &str) -> String {
     format!("{ass}{ev}")
 }
 
+/// Altura dos textos de destaque: com o rosto grande na tela, eles vão para cima da cabeça.
+fn callout_y(cfg: &Config) -> f64 {
+    match &cfg.skill {
+        Some(s) if s.face_width >= 0.32 => 0.13,
+        _ => 0.36,
+    }
+}
+
 /// Textos de destaque do diretor de edição: saltam na tela (crescem e balançam) por
 /// pouco tempo, numa caixa amarela, no terço de cima. `items` = (início, fim, texto).
 pub fn with_callouts(ass: String, sc: &Scene, items: &[(f64, f64, String)]) -> String {
@@ -1199,7 +1207,7 @@ pub fn with_callouts(ass: String, sc: &Scene, items: &[(f64, f64, String)]) -> S
             &format!(
                 "{{\\pos({},{})\\frz{rot}\\fscx40\\fscy40\\t(0,140,\\fscx112\\fscy112)\\t(140,230,\\fscx100\\fscy100)\\fad(0,180)}}{lines}",
                 sc.w / 2,
-                (sc.h as f64 * 0.36).round()
+                (sc.h as f64 * callout_y(sc.cfg)).round()
             ),
         );
     }

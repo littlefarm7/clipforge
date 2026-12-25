@@ -75,7 +75,13 @@ fn caps(style: Option<&EditingParams>, dur: f64) -> Caps {
     }
 }
 
-fn prompt(t: &Transcript, start: f64, end: f64, style: Option<&EditingParams>) -> String {
+fn prompt(
+    t: &Transcript,
+    start: f64,
+    end: f64,
+    style: Option<&EditingParams>,
+    assets: &[String],
+) -> String {
     let mut lines = String::new();
     for s in t.segments() {
         if s.end > start && s.start < end {
@@ -99,11 +105,24 @@ fn prompt(t: &Transcript, start: f64, end: f64, style: Option<&EditingParams>) -
             } else {
                 format!("Este canal usa inserts: no máximo {}. Além do nome, \"query\" pode ser uma cena concreta e pesquisável (ex.: \"estádio de futebol lotado\"). Em inglês, se for uma cena genérica.\n{mode}", c.refs)
             };
+            let own = if c.refs == 0 || assets.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "Imagens que o canal já tem (se a fala citar uma delas, use o nome exato em \"query\"): {}\n",
+                    assets.join("; ")
+                )
+            };
+            let pace = if s.cuts_per_min >= 35.0 {
+                "O ritmo deste canal é acelerado: distribua os punch pelo clipe todo, nas palavras fortes, e chegue perto do máximo quando a fala permitir.\n"
+            } else {
+                ""
+            };
             let extra: String = s.instructions.iter().map(|i| format!("- {i}\n")).collect();
             format!(
                 "MOLDE DO CANAL (vale mais que as regras gerais):\n{extra}\
 No máximo {} punch e {} text. Isso é teto, não meta: se a cena já funciona com simplicidade (emoção, silêncio, \
-suspense), não coloque nada. Menos efeitos bem colocados valem mais.\n{insert}\n",
+suspense), não coloque nada. Menos efeitos bem colocados valem mais.\n{pace}{insert}{own}\n",
                 c.punch, c.text
             )
         })
@@ -286,9 +305,14 @@ pub async fn compose(
     start: f64,
     end: f64,
     style: Option<&EditingParams>,
+    assets: Option<&Path>,
 ) -> (Vec<Beat>, &'static str) {
+    let own = assets.map(crate::inserts::asset_names).unwrap_or_default();
     if let Some(llm) = llm {
-        match llm.chat(SYSTEM, &prompt(t, start, end, style), true).await {
+        match llm
+            .chat(SYSTEM, &prompt(t, start, end, style, &own), true)
+            .await
+        {
             Ok(r) => {
                 if let Some(v) = extract_json(&r) {
                     let beats = parse(&v, start, end, style);

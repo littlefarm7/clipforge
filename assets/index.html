@@ -113,7 +113,7 @@
         <label class="l">O que é falado</label><div class="textbox" id="ed-text"></div>
       </div>
     </div>
-    <div class="mf"><button onclick="closeEditor()">Cancelar</button><button class="primary" onclick="saveEdit()">Salvar e gerar de novo</button></div>
+    <div class="mf"><button onclick="closeEditor()">Cancelar</button><button id="ed-replan" onclick="saveEdit(true)">Pedir uma edição nova</button><button class="primary" onclick="saveEdit()">Salvar e gerar de novo</button></div>
   </div>
 </div>
 <div class="mbg" id="dialog" onclick="if(event.target===this)closeDialog()"><div class="modal" role="dialog"><div class="mh"><h2 id="dlg-t"></h2><button class="small" onclick="closeDialog()">Fechar</button></div><div class="pb" id="dlg-b"></div><div class="mf" id="dlg-f"></div></div></div>

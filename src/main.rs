@@ -297,6 +297,9 @@ struct ClipEdit {
     context: Option<String>,
     /// Efeitos que ficam, pelo tempo no vídeo original (ausente = todos)
     keep: Option<Vec<f64>>,
+    /// Pede uma edição nova ao diretor
+    #[serde(default)]
+    replan: bool,
 }
 
 async fn api_clip_render(
@@ -323,6 +326,10 @@ async fn api_clip_render(
         }
         if let Some(ctx) = &req.context {
             c.context = ctx.trim().chars().take(200).collect();
+        }
+        if req.replan {
+            c.beats.clear();
+            c.planned_by.clear();
         }
         if let Some(keep) = &req.keep {
             c.beats
@@ -873,7 +880,8 @@ async fn structure_cli(args: &[String]) -> anyhow::Result<()> {
             _ => llm::Llm::from_config(&cfg, &token).await.ok().flatten(),
         };
         let t0 = std::time::Instant::now();
-        let (mut beats, _) = director::compose(llm.as_ref(), &transcript, start, end, None).await;
+        let (mut beats, _) =
+            director::compose(llm.as_ref(), &transcript, start, end, None, None).await;
         director::fetch_inserts(
             &mut beats,
             llm.as_ref(),

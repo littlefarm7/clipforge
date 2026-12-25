@@ -54,6 +54,12 @@ fn rules(ch: &Channel, p: &EditorialParams, feedback: &[String]) -> String {
         "Correções recentes do dono do canal (leve em conta)",
         feedback,
     );
+    let memory = channels::memory(&ch.id);
+    if !memory.is_empty() {
+        s.push_str(&format!(
+            "Preferências do dono do canal (sempre valem):\n{memory}\n"
+        ));
+    }
     if !p.context_rule.is_empty() {
         s.push_str(&format!("Contexto: {}\n", p.context_rule));
     }

@@ -736,7 +736,9 @@ async fn plan_edits(
         let mut beats = Vec::new();
         for (a, b) in ranges {
             let style = cfg.skill.as_ref();
-            let (x, by) = crate::director::compose(llm.as_ref(), transcript, a, b, style).await;
+            let (x, by) =
+                crate::director::compose(llm.as_ref(), transcript, a, b, style, assets.as_deref())
+                    .await;
             c.planned_by = by.into();
             beats.extend(x);
         }
@@ -827,7 +829,11 @@ async fn run_produce(app: &App, id: &str, cancel: &CancellationToken) -> Result<
     let info = proc::probe(&src).await?;
     let transcript: Transcript =
         channels::read_json(&dir.join("transcript.json")).context("transcrição não encontrada")?;
-    let have: Vec<(f64, f64)> = project.clips.iter().map(|c| (c.start, c.end)).collect();
+    let have: Vec<(f64, f64)> = project
+        .clips
+        .iter()
+        .map(|c| c.origin.unwrap_or((c.start, c.end)))
+        .collect();
     let next = project.clips.iter().map(|c| c.index + 1).max().unwrap_or(0);
     let mut clips: Vec<Clip> = project
         .candidates
@@ -849,6 +855,7 @@ async fn run_produce(app: &App, id: &str, cancel: &CancellationToken) -> Result<
             reason: c.reason.clone(),
             text: transcript.text_between(c.start, c.end),
             context: c.title.clone(),
+            origin: Some((c.start, c.end)),
             status: "pending".into(),
             ..Default::default()
         })
@@ -966,7 +973,10 @@ async fn render_one(
     batch: Option<(usize, usize)>,
 ) -> Result<()> {
     let project = app.get(id).context("projeto não existe")?;
-    let (mut cfg, _) = project_config(app, &project)?;
+    let (mut cfg, skills) = project_config(app, &project)?;
+    if let Some(sk) = skills {
+        app.update(id, false, |p| p.skills = sk.used);
+    }
     let clip = app
         .get(id)
         .and_then(|p| p.clips.into_iter().find(|c| c.index == idx))
@@ -1168,5 +1178,21 @@ async fn run_clip(app: &App, id: &str, idx: u32, cancel: &CancellationToken) -> 
             c.text = text;
         }
     });
+    let project = app.get(id).context("projeto não existe")?;
+    let (cfg, _) = project_config(app, &project)?;
+    if let Some(c) = project.clips.iter().find(|c| c.index == idx)
+        && c.planned_by.is_empty()
+        && !project.channel.is_empty()
+    {
+        let mut one = [c.clone()];
+        plan_edits(app, id, &cfg, &mut one, &transcript, &dir, cancel).await?;
+        let [new] = one;
+        app.update(id, true, |p| {
+            if let Some(c) = p.clips.iter_mut().find(|c| c.index == idx) {
+                c.beats = new.beats;
+                c.planned_by = new.planned_by;
+            }
+        });
+    }
     render_one(app, id, idx, &src, &info, &transcript, &dir, cancel, None).await
 }
