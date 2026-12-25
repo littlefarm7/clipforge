@@ -119,6 +119,10 @@ pub struct InsertRules {
     pub video: bool,
     /// Só materiais com licença livre declarada
     pub free_only: bool,
+    /// Caixa dos inserts por cima, de lado a lado: topo e altura (0..1 da altura do vídeo).
+    /// Altura 0 = cartão com moldura no alto, o padrão do motor.
+    pub top: f64,
+    pub height: f64,
 }
 
 impl Default for InsertRules {
@@ -130,6 +134,8 @@ impl Default for InsertRules {
             dur: 2.5,
             video: true,
             free_only: false,
+            top: 0.0,
+            height: 0.0,
         }
     }
 }
@@ -598,7 +604,10 @@ pub fn validate(s: &Skill) -> Vec<Check> {
             ck(
                 "Inserts",
                 ["overlay", "fullscreen", "both"].contains(&p.inserts.mode.as_str())
-                    && (0.8..=8.0).contains(&p.inserts.dur),
+                    && (0.8..=8.0).contains(&p.inserts.dur)
+                    && p.inserts.top >= 0.0
+                    && p.inserts.height >= 0.0
+                    && p.inserts.top + p.inserts.height <= 1.0,
                 format!("{} por {:.1} s", p.inserts.mode, p.inserts.dur),
             );
             if let Some(c) = &p.captions {
@@ -811,8 +820,8 @@ pub fn editing_from(b: &Blueprint, c: &Channel) -> (EditingParams, BTreeMap<Stri
         p.emphasis_zoom = punch >= 1.0 || cpm >= 12.0;
         p.punch_per_min = punch.max(if cpm >= 12.0 { 3.0 } else { 1.0 }).min(12.0);
         set("structure", "medido: cortes por minuto");
-        set("emphasis_zoom", "medido: aproximações no mesmo rosto");
-        set("punch_per_min", "medido: aproximações no mesmo rosto");
+        set("emphasis_zoom", "medido: zooms secos na mesma cena");
+        set("punch_per_min", "medido: zooms secos na mesma cena");
         set("cuts_per_min", "medido nas referências");
     }
     if let Some(s) = med("silencio") {
@@ -861,16 +870,20 @@ pub fn editing_from(b: &Blueprint, c: &Channel) -> (EditingParams, BTreeMap<Stri
         }
         p.hook_title = num(o, "/titulo_no_inicio").unwrap_or(0.0) >= 0.4;
         set("hook_title", from);
-        let title = num(o, "/titulo").unwrap_or(0.0);
-        p.text_per_min = if title >= 0.15 { 4.0 } else { 1.0 };
+        // Faixa fixa e marca do canal não são textos de impacto
+        let title = num(o, "/titulo").unwrap_or(0.0) - num(o, "/titulo_fixo").unwrap_or(0.0);
+        p.text_per_min = if title >= 0.1 { 4.0 } else { 1.0 };
         set("text_per_min", from);
         let (ov, fu) = (
             num(o, "/insert_por_cima").unwrap_or(0.0),
             num(o, "/insert_tela_cheia").unwrap_or(0.0),
         );
-        // Um estilo sem inserts nas referências fica sem inserts
-        p.inserts.enabled = ov + fu >= 0.05;
-        p.inserts.mode = if ov > 0.0 && fu > 0.0 {
+        // Quantos: o maior entre o que foi medido na imagem e o que foi visto nos quadros.
+        // Um estilo sem inserts nas referências fica sem inserts.
+        let timed = med("inserts_por_min").unwrap_or(0.0);
+        let sampled = (ov + fu) * 60.0 / p.inserts.dur;
+        p.inserts.enabled = timed >= 0.5 || ov + fu >= 0.05;
+        p.inserts.mode = if fu > 0.0 && (ov > 0.0 || timed >= 0.5) {
             "both"
         } else if fu > 0.0 {
             "fullscreen"
@@ -879,11 +892,14 @@ pub fn editing_from(b: &Blueprint, c: &Channel) -> (EditingParams, BTreeMap<Stri
         }
         .into();
         p.inserts.per_min = if p.inserts.enabled {
-            ((ov + fu) * 60.0 / p.inserts.dur).clamp(1.0, 8.0).round()
+            timed.max(sampled).clamp(1.0, 8.0).round()
         } else {
             0.0
         };
-        set("inserts", from);
+        if let (Some(t), Some(h)) = (med("insert_topo"), med("insert_altura")) {
+            (p.inserts.top, p.inserts.height) = (t, h);
+        }
+        set("inserts", "medido na imagem e contado nos quadros vistos");
     }
     p.instructions = strings(&b.interpretation["instructions"], 6, 300);
     if !p.instructions.is_empty() {
@@ -1001,7 +1017,7 @@ mod tests {
         let (p, basis) = editing_from(&bp(m.clone(), o, Value::Null), &c);
         assert!(!p.inserts.enabled && p.captions.is_none());
         assert_eq!((p.structure.as_str(), p.cut_pauses), ("conversa", false));
-        assert_eq!(basis["inserts"], "contado nos quadros vistos");
+        assert!(basis["inserts"].starts_with("medido"));
         let o = json!({"insert_por_cima":0.0,"insert_tela_cheia":0.25,"titulo":0.0,
             "legenda":{"presente":0.9,"posicao":"middle","palavras":1.0,"maiusculas":0.0,"cor":"#FFFFFF","destaque":null}});
         let (p, _) = editing_from(&bp(m, o, Value::Null), &c);

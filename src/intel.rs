@@ -84,6 +84,71 @@ pub fn weigh(scores: &std::collections::BTreeMap<String, f64>, p: &EditorialPara
     }
 }
 
+/// "né?", "sabe?", "entendeu?": parecem pergunta, mas quem fala vai continuar.
+fn tag_question(t: &str) -> bool {
+    let t = t.trim_end();
+    let last: Vec<String> = t
+        .split_whitespace()
+        .rev()
+        .take(2)
+        .map(|w| {
+            w.chars()
+                .filter(|c| c.is_alphanumeric())
+                .collect::<String>()
+                .to_lowercase()
+        })
+        .collect();
+    t.ends_with('?')
+        && (last.first().is_some_and(|w| {
+            [
+                "né", "sabe", "entendeu", "entende", "tá", "certo", "viu", "ok", "right",
+            ]
+            .contains(&w.as_str())
+        }) || last == ["é", "não"])
+}
+
+/// Onde a frase de abertura escolhida pela IA é dita. Ela pode estar no meio de uma frase
+/// longa; vale quando vem depois de uma vírgula, ponto ou pausa, e perto do trecho.
+fn anchor(t: &Transcript, hook: &str, start: f64) -> Option<f64> {
+    let norm = |w: &str| {
+        w.chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+            .to_lowercase()
+    };
+    let want: Vec<String> = hook
+        .split_whitespace()
+        .map(norm)
+        .filter(|w| !w.is_empty())
+        .take(5)
+        .collect();
+    if want.len() < 3 {
+        return None;
+    }
+    let w = &t.words;
+    (0..w.len().saturating_sub(want.len() - 1))
+        .filter(|i| (w[*i].start - start).abs() <= 20.0)
+        .filter(|i| {
+            want.iter()
+                .enumerate()
+                .all(|(k, x)| norm(&w[i + k].text) == *x)
+        })
+        .filter(|i| {
+            *i == 0
+                || w[i - 1]
+                    .text
+                    .trim_end()
+                    .ends_with([',', '.', '?', '!', ':', ';', '…'])
+                || w[*i].start - w[i - 1].end > 0.3
+        })
+        .map(|i| {
+            // Pequena folga, sem invadir a palavra anterior
+            let prev = if i > 0 { w[i - 1].end } else { 0.0 };
+            (w[i].start - 0.12).max(prev.min(w[i].start))
+        })
+        .min_by(|a, b| (a - start).abs().total_cmp(&(b - start).abs()))
+}
+
 /// Ajustes que não dependem da opinião do modelo: começa e termina em frases inteiras, não
 /// corta a pergunta que gerou a resposta e não para no meio de uma frase.
 pub fn repair(start: f64, end: f64, segs: &[Segment], p: &EditorialParams) -> (f64, f64) {
@@ -102,10 +167,12 @@ pub fn repair(start: f64, end: f64, segs: &[Segment], p: &EditorialParams) -> (f
     let mut a = near(&|s| s.start, start);
     let mut b = near(&|s| s.end, end).max(a);
     let limit = p.max_len * 1.15;
-    let done = |s: &Segment| s.text.trim_end().ends_with(['.', '?', '!', '…']);
+    let done =
+        |s: &Segment| s.text.trim_end().ends_with(['.', '?', '!', '…']) && !tag_question(&s.text);
     // A pergunta logo antes faz parte da resposta
     if a > 0
         && segs[a - 1].text.trim_end().ends_with('?')
+        && !tag_question(&segs[a - 1].text)
         && segs[a].start - segs[a - 1].end < 2.0
         && segs[a - 1].end - segs[a - 1].start < 14.0
         && segs[b].end - segs[a - 1].start <= limit
@@ -204,7 +271,18 @@ Responda com este JSON:\n{{\"start\":0.0,\"end\":0.0,\"title\":\"título em form
     {
         (a, b) = (x, y);
     }
-    let (a, b) = repair(a, b, &segs, p);
+    let (mut a, b) = repair(a, b, &segs, p);
+    // Começa no gancho que a IA apontou, menos quando a abertura é a pergunta da conversa
+    let opens_with_question = segs
+        .iter()
+        .find(|s| s.end > a + 0.5)
+        .is_some_and(|s| s.text.trim_end().ends_with('?') && !tag_question(&s.text));
+    if !opens_with_question
+        && let Some(h) = anchor(t, v["hook"].as_str().unwrap_or(""), a)
+        && (p.min_len * 0.85..=p.max_len * 1.15).contains(&(b - h))
+    {
+        a = h;
+    }
     let txt = |k: &str, n: usize| {
         v[k].as_str()
             .unwrap_or("")
@@ -557,6 +635,54 @@ mod tests {
         let (a, b) = repair(9.5, 20.0, &s, &p());
         assert!((a - 5.85).abs() < 0.01, "{a}");
         assert!((b - 24.35).abs() < 0.01, "{b}");
+    }
+
+    #[test]
+    fn ne_nao_e_final_nem_pergunta() {
+        for t in [
+            "bastante diferentes, né?",
+            "é assim, sabe?",
+            "Legal, não é?",
+        ] {
+            assert!(tag_question(t), "{t}");
+        }
+        assert!(!tag_question("Quanto custou?") && !tag_question("né"));
+        let s = vec![
+            seg(0.0, 8.0, "São bem diferentes, né?"),
+            seg(8.2, 14.0, "A primeira era independente."),
+            seg(20.0, 30.0, "Outra coisa."),
+        ];
+        let (_, b) = repair(
+            0.0,
+            8.0,
+            &s,
+            &EditorialParams {
+                min_len: 6.0,
+                ..p()
+            },
+        );
+        assert!((b - 14.35).abs() < 0.01, "{b}");
+    }
+
+    #[test]
+    fn comeca_no_gancho_dentro_da_frase() {
+        let mut t = Transcript::default();
+        for (i, w) in "que se a gente tiver que resumir seria a seguinte, a Hungria no século 20, ela foi vítima"
+            .split(' ')
+            .enumerate()
+        {
+            t.words.push(crate::transcribe::Word {
+                start: 100.0 + i as f64 * 0.5,
+                end: 100.4 + i as f64 * 0.5,
+                text: w.into(),
+            });
+        }
+        let h = anchor(&t, "A Hungria no século 20, ela foi", 100.0).unwrap();
+        assert!((h - 104.9).abs() < 0.01, "{h}");
+        // No meio de uma oração, sem pausa nem vírgula, não vale
+        assert_eq!(anchor(&t, "gente tiver que resumir", 100.0), None);
+        assert_eq!(anchor(&t, "frase que ninguém disse", 100.0), None);
+        assert_eq!(anchor(&t, "A Hungria no século 20", 200.0), None);
     }
 
     #[test]

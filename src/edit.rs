@@ -1624,6 +1624,12 @@ pad={w}:{top_h}:(ow-iw)/2:(oh-ih)/2:black"
         }
     }
     let ref_base = n_in + usize::from(music.is_some());
+    // Caixa medida nas referências do canal: de lado a lado, sem moldura
+    let insert_box = cfg
+        .skill
+        .as_ref()
+        .map(|s| (s.inserts.top, s.inserts.height))
+        .filter(|(_, height)| *height >= 0.1);
     let mut last = "vl".to_string();
     for (k, (file, a, b, full)) in refs.iter().enumerate() {
         let (bw, bh) = (even(wf * 0.84), even(hf * 0.34));
@@ -1640,6 +1646,14 @@ pad={w}:{top_h}:(ow-iw)/2:(oh-ih)/2:black"
                 "[{idx}:v]{shift}scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,\
 crop={w}:{h},setsar=1[rimg{k}];\
 [{last}][rimg{k}]overlay=x=0:y=0:eof_action=pass:enable='between(t,{a:.3},{b:.3})'[vr{k}];",
+            );
+        } else if let Some((top, height)) = insert_box {
+            let (bh, y) = (even(hf * height).min(h), (hf * top).round());
+            let _ = writeln!(
+                g,
+                "[{idx}:v]{shift}scale={w}:{bh}:force_original_aspect_ratio=increase:flags=lanczos,\
+crop={w}:{bh},setsar=1[rimg{k}];\
+[{last}][rimg{k}]overlay=x=0:y={y}:eof_action=pass:enable='between(t,{a:.3},{b:.3})'[vr{k}];",
             );
         } else {
             let _ = writeln!(

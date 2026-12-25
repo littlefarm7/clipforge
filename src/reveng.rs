@@ -43,8 +43,13 @@ pub struct Measured {
     pub face_time: f64,
     /// Parte do tempo com duas pessoas ou mais
     pub two_people: f64,
-    /// Aproximações secas no mesmo rosto, por minuto
+    /// Cortes que continuam na mesma cena com outro tamanho (zoom seco), por minuto
     pub punch_ins_per_min: f64,
+    /// Momentos em que uma imagem entra por cima da cena
+    pub overlays: Vec<f64>,
+    /// Onde elas ficam: topo e altura da caixa (0..1 da altura do vídeo)
+    pub overlay_top: Option<f64>,
+    pub overlay_height: Option<f64>,
     /// Fala
     pub words_per_min: Option<f64>,
     pub first_word: Option<f64>,
@@ -188,6 +193,172 @@ pub async fn scene_cuts(path: &Path, cancel: &CancellationToken) -> Result<Vec<f
     Ok(out)
 }
 
+/// Linhas com uma borda reta de lado a lado: o topo e a base de uma imagem colada na cena.
+/// Cenas filmadas quase nunca têm uma borda dessas na largura toda.
+fn straight_edges(f: &[u8], w: usize, h: usize) -> Vec<usize> {
+    let mut out: Vec<usize> = Vec::new();
+    for y in 2..h - 2 {
+        let (a, b) = (&f[(y - 1) * w..y * w], &f[(y + 1) * w..(y + 2) * w]);
+        let n = a
+            .iter()
+            .zip(b)
+            .filter(|(p, q)| p.abs_diff(**q) > 14)
+            .count();
+        if n * 100 >= w * 80 && out.last().is_none_or(|l| y - l > 3) {
+            out.push(y);
+        }
+    }
+    out
+}
+
+/// Procura imagens coladas por cima da cena. `edges` são as bordas de cada quadro. Devolve o
+/// quadro em que cada uma entra e as linhas do topo e da base.
+fn find_overlays(edges: &[Vec<usize>], h: usize, fps: f64) -> Vec<(usize, usize, usize)> {
+    // Bordas que ficam quase o vídeo todo são do formato (faixa preta, tela dividida)
+    let common = |y: usize| {
+        let n = edges
+            .iter()
+            .filter(|e| e.iter().any(|x| x.abs_diff(y) <= 2))
+            .count();
+        n * 100 > edges.len() * 35
+    };
+    let boxes: Vec<Option<(usize, usize)>> = edges
+        .iter()
+        .map(|e| {
+            let e: Vec<usize> = e.iter().copied().filter(|y| !common(*y)).collect();
+            e.iter()
+                .flat_map(|a| e.iter().map(move |b| (*a, *b)))
+                .filter(|(a, b)| b > a && (h * 15 / 100..=h * 72 / 100).contains(&(b - a)))
+                .max_by_key(|(a, b)| b - a)
+        })
+        .collect();
+    let (gap, min) = ((fps * 0.45).ceil() as usize, (fps * 0.4).ceil() as usize);
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < boxes.len() {
+        let Some((top, base)) = boxes[i] else {
+            i += 1;
+            continue;
+        };
+        let (start, mut end, mut n) = (i, i, 0);
+        while i < boxes.len() && i - end <= gap {
+            if boxes[i].is_some() {
+                end = i;
+                n += 1;
+            }
+            i += 1;
+        }
+        if n >= min {
+            out.push((start, top, base));
+        }
+    }
+    out
+}
+
+/// Momentos em que entram e, na mediana, o topo e a altura da caixa.
+async fn overlays(
+    path: &Path,
+    dur: f64,
+    cancel: &CancellationToken,
+) -> Result<(Vec<f64>, Option<f64>, Option<f64>)> {
+    const W: usize = 90;
+    const H: usize = 240;
+    const FPS: f64 = 6.0;
+    let mut c = proc::command(paths::ffmpeg());
+    c.args([
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-t",
+        &format!("{:.1}", dur.min(300.0)),
+        "-i",
+    ])
+    .arg(path)
+    .args([
+        "-an",
+        "-vf",
+        &format!("fps={FPS},scale={W}:{H}:flags=area"),
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "gray",
+        "-",
+    ]);
+    let v = tokio::select! {
+        v = proc::output(c) => v?,
+        _ = cancel.cancelled() => anyhow::bail!("Cancelado"),
+    };
+    let edges: Vec<Vec<usize>> = v
+        .chunks_exact(W * H)
+        .map(|f| straight_edges(f, W, H))
+        .collect();
+    let v = find_overlays(&edges, H, FPS);
+    let mid = |k: &dyn Fn(&(usize, usize, usize)) -> usize| {
+        median(v.iter().map(|x| k(x) as f64 / H as f64).collect()).map(|m| round(m, 3))
+    };
+    Ok((
+        v.iter().map(|x| round(x.0 as f64 / FPS, 1)).collect(),
+        mid(&|x| x.1),
+        mid(&|x| x.2 - x.1),
+    ))
+}
+
+/// Dos cortes achados, quantos continuam na mesma cena: as cores antes e depois são quase as
+/// mesmas. Uma troca de câmera ou de pessoa muda o fundo e as cores.
+async fn punch_ins(path: &Path, cuts: &[f64], cancel: &CancellationToken) -> Result<usize> {
+    const W: usize = 48;
+    const H: usize = 48;
+    const FPS: f64 = 10.0;
+    if cuts.is_empty() {
+        return Ok(0);
+    }
+    let mut c = proc::command(paths::ffmpeg());
+    c.args(["-hide_banner", "-loglevel", "error", "-i"])
+        .arg(path)
+        .args([
+            "-an",
+            "-vf",
+            &format!("fps={FPS},scale={W}:{H}"),
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-",
+        ]);
+    let v = tokio::select! {
+        v = proc::output(c) => v?,
+        _ = cancel.cancelled() => anyhow::bail!("Cancelado"),
+    };
+    let frames: Vec<&[u8]> = v.chunks_exact(W * H * 3).collect();
+    let hist = |f: &[u8]| {
+        let mut h = [0f64; 125];
+        for p in f.chunks_exact(3) {
+            let k = |v: u8| (v as usize * 5) / 256;
+            h[k(p[0]) * 25 + k(p[1]) * 5 + k(p[2])] += 1.0 / (W * H) as f64;
+        }
+        h
+    };
+    let at =
+        |t: f64| frames.get(((t * FPS).round().max(0.0) as usize).min(frames.len().max(1) - 1));
+    Ok(cuts
+        .iter()
+        .filter(|t| {
+            let (Some(a), Some(b)) = (at(**t - 0.2), at(**t + 0.15)) else {
+                return false;
+            };
+            let (a, b) = (hist(a), hist(b));
+            let same: f64 = a.iter().zip(&b).map(|(x, y)| x.min(*y)).sum();
+            if crate::paths::env("DEBUG_CUTS").is_some() {
+                eprintln!("{t:.2} {same:.2}");
+            }
+            same >= SAME_SCENE
+        })
+        .count())
+}
+
+/// Sobreposição mínima das cores para dois quadros serem da mesma cena.
+const SAME_SCENE: f64 = 0.72;
+
 pub async fn measure(
     src: &Path,
     transcript: Option<&Transcript>,
@@ -210,6 +381,9 @@ pub async fn measure(
         m.cuts = scene_cuts(src, cancel).await?;
         m.cuts_per_min = round(m.cuts.len() as f64 / min, 1);
         m.avg_shot = round(info.duration / (m.cuts.len() + 1) as f64, 2);
+        (m.overlays, m.overlay_top, m.overlay_height) =
+            overlays(src, info.duration, cancel).await?;
+        m.punch_ins_per_min = round(punch_ins(src, &m.cuts, cancel).await? as f64 / min, 1);
         // Rostos: até 3 minutos bastam para o enquadramento típico
         let look = info.duration.min(180.0);
         if let Ok(a) = face::analyze_opts(src, 0.0, look, info.width, info.height, true).await
@@ -237,17 +411,6 @@ pub async fn measure(
                 a.frames.iter().filter(|f| f.faces.len() >= 2).count() as f64 / n,
                 2,
             );
-            let mut punches = 0;
-            for i in 3..main.len().saturating_sub(3) {
-                if let (Some(a0), Some(b0)) = (main[i - 2], main[i + 2])
-                    && a.frames[i].cut
-                    && (a0.0 - b0.0).abs() < 0.12
-                    && (b0.2 / a0.2.max(1e-6) > 1.12 || a0.2 / b0.2.max(1e-6) > 1.12)
-                {
-                    punches += 1;
-                }
-            }
-            m.punch_ins_per_min = round(punches as f64 / (look / 60.0), 1);
         }
     }
     if info.has_audio {
@@ -561,8 +724,27 @@ async fn see(
         }
     }
     ensure!(!out.frames.is_empty(), "o modelo não descreveu os quadros");
+    fixed_text(&mut out.frames);
     out.style = styles.into_iter().take(3).collect::<Vec<_>>().join(" ");
     Ok(out)
+}
+
+/// O mesmo texto na maioria dos quadros é um título fixo, e não a legenda da fala.
+fn fixed_text(f: &mut [FrameSeen]) {
+    if f.len() < 4 {
+        return;
+    }
+    let same = mode(f.iter().map(|x| x.caption.as_str()));
+    if let Some((text, n)) = same
+        && n * 2 > f.len()
+    {
+        for x in f.iter_mut().filter(|x| x.caption == text) {
+            x.title = std::mem::take(&mut x.caption);
+            x.caption_position.clear();
+            x.caption_color.clear();
+            x.caption_highlight.clear();
+        }
+    }
 }
 
 // ---------- Estudo da fala ----------
@@ -802,6 +984,9 @@ pub fn measured_editing(refs: &[Reference]) -> Value {
         "cortes_por_min": st(|m| Some(m.cuts_per_min)),
         "plano_medio_s": st(|m| Some(m.avg_shot)),
         "aproximacoes_por_min": st(|m| Some(m.punch_ins_per_min)),
+        "inserts_por_min": st(|m| Some(round(m.overlays.len() as f64 / (m.duration / 60.0), 1))),
+        "insert_topo": st(|m| m.overlay_top),
+        "insert_altura": st(|m| m.overlay_height),
         "volume_lufs": st(|m| m.lufs),
         "silencio": st(|m| m.silence),
         "rosto_x": st(|m| m.face_x),
@@ -854,6 +1039,16 @@ pub fn observed(refs: &[Reference]) -> Value {
             f.caption.chars().any(char::is_alphabetic) && f.caption == f.caption.to_uppercase()
         })
         .count();
+    // Título de abertura some depois; um que fica quase o vídeo todo é faixa ou marca do canal
+    let seen: Vec<&Seen> = refs.iter().filter_map(|r| r.seen.as_ref()).collect();
+    let stays =
+        |s: &&&Seen| s.frames.iter().filter(|f| !f.title.is_empty()).count() * 2 > s.frames.len();
+    let fixed = seen.iter().filter(stays).count();
+    let opening = seen
+        .iter()
+        .filter(|s| !stays(s))
+        .filter(|s| s.frames.first().is_some_and(|f| !f.title.is_empty()))
+        .count();
     // Legenda inteira muda de cor dentro do mesmo vídeo: uma cor para cada pessoa
     let by_person = refs
         .iter()
@@ -890,9 +1085,8 @@ pub fn observed(refs: &[Reference]) -> Value {
             "destaque": mode(hl).map(|m| m.0),
             "cor_por_pessoa": by_person * 2 > with_caps,
         },
-        "titulo_no_inicio": share(refs.iter().filter_map(|r| r.seen.as_ref())
-            .filter(|s| s.frames.first().is_some_and(|f| !f.title.is_empty())).count() * fr.len()
-            / refs.iter().filter(|r| r.seen.is_some()).count().max(1)),
+        "titulo_no_inicio": round(opening as f64 / seen.len() as f64, 2),
+        "titulo_fixo": round(fixed as f64 / seen.len() as f64, 2),
         "titulo": share(fr.iter().filter(|f| !f.title.is_empty()).count()),
         "insert_por_cima": share(fr.iter().filter(|f| f.insert == "overlay").count()),
         "insert_tela_cheia": share(fr.iter().filter(|f| f.insert == "fullscreen").count()),
@@ -1034,7 +1228,7 @@ Responda com este JSON:\n{{\"principles\":[\"4 a 7 regras de seleção, prática
             "{}\nMedidas: {mv}\nContado nos quadros: {ob}\nDescrições visuais: {}\n\n\
 Responda com este JSON:\n{{\"summary\":\"a identidade da edição em duas frases\",\
 \"rhythm\":\"calmo, moderado ou acelerado\",\
-\"instructions\":[\"3 a 6 orientações para o diretor de edição: quando dar zoom, quando usar texto ou insert e quando não usar nada\"]}}",
+\"instructions\":[\"3 a 6 orientações para o diretor de edição: quando dar zoom, quando usar texto ou insert e quando não usar nada. Descreva o momento, sem repetir números das medidas\"]}}",
             channels::describe(&c),
             json!(styles)
         );
@@ -1104,6 +1298,38 @@ mod tests {
         assert_eq!(f.caption_position, "");
         let f = parse_frame(&json!({"insert":"overlay","title":"MARCA NA CAIXA"}), 0.0);
         assert_eq!(f.title, "");
+    }
+
+    #[test]
+    fn insert_tem_duas_bordas_retas_que_nao_sao_do_formato() {
+        let (w, h) = (90, 240);
+        let mut f = vec![60u8; w * h];
+        assert!(straight_edges(&f, w, h).is_empty());
+        f[70 * w..150 * w].fill(200);
+        let e = straight_edges(&f, w, h);
+        assert_eq!(e.len(), 2);
+        // Fica 1 s na tela, num vídeo de 10 s a 6 quadros/s
+        let mut v = vec![vec![]; 60];
+        v[20..26].fill(e.clone());
+        assert_eq!(find_overlays(&v, h, 6.0), vec![(20, e[0], e[1])]);
+        // As mesmas bordas no vídeo todo são faixas do formato
+        assert!(find_overlays(&vec![e.clone(); 60], h, 6.0).is_empty());
+        // Um quadro só é ruído
+        let mut v = vec![vec![]; 60];
+        v[20] = e;
+        assert!(find_overlays(&v, h, 6.0).is_empty());
+    }
+
+    #[test]
+    fn texto_que_nao_muda_e_titulo() {
+        let f = |c: &str| FrameSeen {
+            caption: c.into(),
+            ..Default::default()
+        };
+        let mut v = vec![f("FAIXA"), f("FAIXA"), f("fala"), f("FAIXA")];
+        fixed_text(&mut v);
+        assert_eq!((v[0].title.as_str(), v[0].caption.as_str()), ("FAIXA", ""));
+        assert_eq!(v[2].caption, "fala");
     }
 
     #[test]
