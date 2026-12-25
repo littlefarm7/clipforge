@@ -62,7 +62,8 @@ function installed(kind, file){ return !!MODELS && MODELS[kind].some(m=>m.instal
 function activeDownloads(){ return Object.values(STATE.downloads||{}).filter(d=>!d.done); }
 function configured(){
   if (!CFG || !MODELS) return true;
-  const stt = CFG.stt_provider==='api' ? !!CFG.stt_api_key : (!!CFG.tier || installed('whisper', CFG.whisper_model));
+  // A transcrição no computador é baixada sozinha no primeiro vídeo
+  const stt = CFG.stt_provider==='api' ? !!CFG.stt_api_key : true;
   const ai = !['api','local'].includes(CFG.llm_provider) || (CFG.llm_provider==='api' ? !!CFG.llm_api_key || /localhost|127\.0\.0\.1/.test(CFG.llm_api_base) : (!!CFG.tier || installed('llm', CFG.llm_local_model)));
   return stt && ai;
 }

@@ -530,7 +530,7 @@ async fn tools(State(app): State<App>) -> Json<Value> {
         version(paths::ffmpeg(), "-version"),
         version(paths::ffprobe(), "-version"),
         version(paths::ytdlp(), "--version"),
-        version(paths::whisper_cli(), "--help"),
+        version(paths::whisper_cli(), "--version"),
         version(paths::llama_server(), "--version"),
         latest_ytdlp(),
     );
